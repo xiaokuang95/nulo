@@ -66,14 +66,22 @@
     { id: "clear", name: "/clear", desc: "Clear the composer", icon: "x" },
   ];
 
+  let desktopWorkspace;
+
   const state = {
-    theme: "moss",
+    route: "chat",
+    history: [],
+    historyIndex: -1,
+    chatViews: new Map(),
+    capabilities: new Map(),
+    menu: null,
+    theme: "paper",
     density: "comfortable",
     motion: "full",
     timestamps: true,
     reasoning: true,
     sidebarOpen: true,
-    dockOpen: true,
+    dockOpen: false,
     autoClosedSidebar: false,
     autoClosedDock: false,
     lastViewportWidth: null,
@@ -92,12 +100,19 @@
     compacting: false,
     popover: null,
     paletteOpen: false,
+    paletteReturnFocus: null,
     paletteQuery: "",
     paletteIndex: 0,
     settingsOpen: false,
     settingsSection: "general",
+    settingsDemo: {
+      values: {}, messages: {},
+      archivedChats: [{ id: "sample-plan", title: "Project planning" }, { id: "sample-notes", title: "Release notes" }],
+    },
+    settingsReturnLocation: null,
     settingsReturnFocus: null,
     dialogMode: null,
+    dialogSessionId: null,
     dialogReturnFocus: null,
     slashOpen: false,
     slashIndex: 0,
@@ -122,8 +137,21 @@
     app: document.getElementById("app"),
     workbench: document.getElementById("workbench"),
     titlebar: document.querySelector(".titlebar"),
-    titlebarProject: document.querySelector(".titlebar-project"),
-    titlebarBranch: document.querySelector(".titlebar-branch"),
+    titlebarCaption: document.getElementById("titlebarCaption"),
+    backBtn: document.getElementById("backBtn"),
+    forwardBtn: document.getElementById("forwardBtn"),
+    desktopMenus: document.getElementById("desktopMenus"),
+    searchNavBtn: document.getElementById("searchNavBtn"),
+    projectNavBtn: document.getElementById("projectNavBtn"),
+    searchClearBtn: document.getElementById("searchClearBtn"),
+    destinationPage: document.getElementById("destinationPage"),
+    destinationContent: document.getElementById("destinationContent"),
+    destinationTitle: document.getElementById("destinationTitle"),
+    destinationDescription: document.getElementById("destinationDescription"),
+    destinationResults: document.getElementById("destinationResults"),
+    searchPanel: document.getElementById("searchPanel"),
+    settingsPageMount: document.getElementById("settingsPageMount"),
+    drawerScrim: document.getElementById("drawerScrim"),
     toggleSidebarBtn: document.getElementById("toggleSidebarBtn"),
     toggleDockBtn: document.getElementById("toggleDockBtn"),
     sidebar: document.getElementById("sidebar"),
@@ -616,6 +644,9 @@
       prefs = {};
     }
     if (prefs.theme === "paper" || prefs.theme === "moss") state.theme = prefs.theme;
+    const colorMode = ["system", "light", "dark"].includes(prefs.colorMode) ? prefs.colorMode : state.theme === "moss" ? "dark" : "system";
+    state.settingsDemo.values.extraColorMode = colorMode;
+    state.theme = colorMode === "dark" ? "moss" : "paper";
     if (prefs.density === "compact" || prefs.density === "comfortable") state.density = prefs.density;
     if (prefs.motion === "reduced" || prefs.motion === "full") state.motion = prefs.motion;
     if (typeof prefs.timestamps === "boolean") state.timestamps = prefs.timestamps;
@@ -641,6 +672,7 @@
         STORAGE_KEY,
         JSON.stringify({
           theme: state.theme,
+          colorMode: state.settingsDemo.values.extraColorMode,
           density: state.density,
           motion: state.motion,
           timestamps: state.timestamps,
@@ -667,7 +699,11 @@
     root.dataset.timestamps = state.timestamps ? "on" : "off";
     root.dataset.reasoning = state.reasoning ? "on" : "off";
     dom.app.classList.toggle("sidebar-collapsed", !state.sidebarOpen);
-    dom.app.classList.toggle("dock-collapsed", !state.dockOpen);
+    dom.app.dataset.route = state.route;
+    dom.app.classList.toggle("dock-collapsed", !state.dockOpen || state.route !== "chat");
+    dom.drawerScrim.hidden = !((window.innerWidth <= 900 && state.sidebarOpen) || (window.innerWidth <= 1180 && state.dockOpen && state.route === "chat"));
+    dom.toggleSidebarBtn.setAttribute("aria-expanded", String(state.sidebarOpen));
+    dom.toggleDockBtn.setAttribute("aria-expanded", String(state.dockOpen && state.route === "chat"));
     dom.toggleSidebarBtn.classList.toggle("is-on", state.sidebarOpen);
     dom.toggleDockBtn.classList.toggle("is-on", state.dockOpen);
     if (state.dockWidth && state.dockOpen) {
@@ -675,6 +711,7 @@
     } else {
       dom.workbench.style.removeProperty("--dock-w");
     }
+    desktopWorkspace?.render();
   }
 
   /* ----------------------------------------------------------------------
@@ -1045,61 +1082,8 @@
   }
 
   function renderWelcome() {
-    const project = activeProject();
-    const info = modelInfo(state.model);
-    const suggestions = DATA.suggestions
-      .map((suggestion, index) => `
-        <button class="suggestion" type="button" data-suggestion="${index}">
-          <span class="suggestion-icon">${icon(suggestion.icon)}</span>
-          <span class="suggestion-copy">
-            <span class="suggestion-title">${esc(suggestion.title)}</span>
-            <span class="suggestion-desc">${esc(suggestion.desc)}</span>
-          </span>
-          ${icon("arrow-right", "suggestion-arrow")}
-        </button>
-      `)
-      .join("");
-    const recent = (project.sessions || [])
-      .map((id) => sessions[id])
-      .filter(Boolean)
-      .slice(0, 3)
-      .map((session) => `
-        <button class="recent-row" type="button" data-recent-session="${esc(session.id)}">
-          <span class="session-state ${esc(session.status)}" aria-hidden="true"></span>
-          <span class="recent-copy">
-            <span class="recent-title">${esc(session.title)}</span>
-            <span class="recent-meta">${esc(statusInfo(session).label)} · ${esc(session.updated || "")}</span>
-          </span>
-          <span class="recent-time">${session.changes && session.changes.files ? `${session.changes.files.length} files` : "session"}</span>
-          ${icon("chevron-right")}
-        </button>
-      `)
-      .join("");
-    return `
-      <section class="welcome">
-        <div class="welcome-kicker">nulo desktop · ${esc(project.name)}</div>
-        <h1 class="welcome-title">What should we build?</h1>
-        <p class="welcome-sub">
-          A local coding agent for <code>${esc(project.path)}</code>. Sessions, tools,
-          approvals, and diffs stay on this machine.
-        </p>
-        <div class="welcome-chips">
-          <span class="welcome-chip accent">${icon("check")}AGENTS.md loaded</span>
-          <span class="welcome-chip">${icon("sparkles")}2 skills</span>
-          <span class="welcome-chip">${icon("plug")}3 MCP tools</span>
-          <span class="welcome-chip">${icon("cpu")}${esc(info.provider ? info.provider.name : "local")}</span>
-        </div>
-        <div class="suggestions">${suggestions}</div>
-        ${
-          recent
-            ? `<section class="welcome-recent">
-                 <div class="welcome-recent-head"><span>RECENT IN ${esc(project.name.toUpperCase())}</span><span>${(project.sessions || []).length} sessions</span></div>
-                 <div class="recent-list">${recent}</div>
-               </section>`
-            : ""
-        }
-      </section>
-    `;
+    const setup = new URLSearchParams(location.search).get("setup") === "windows";
+    return `<section class="welcome codex-welcome">${desktopWorkspace?.logo || ""}<h1 class="welcome-title">What should we <br>build?</h1>${setup ? `<div class="windows-setup-card"><span class="windows-mark"><i></i><i></i><i></i><i></i></span><strong>Finish Windows setup<br>to continue</strong><button type="button" data-preview-setup>Continue</button></div>` : ""}</section>`;
   }
 
   function renderThreadMeta(session) {
@@ -1121,6 +1105,8 @@
   }
 
   function renderConversation(options = {}) {
+    if (state.route !== "chat") return;
+    codeSnippets.clear();
     if (state.welcome) {
       dom.conversation.innerHTML = renderWelcome();
       dom.conversation.classList.remove("is-swapping");
@@ -1142,13 +1128,11 @@
   }
 
   function renderTitlebar() {
-    const project = activeProject();
-    if (project) {
-      dom.titlebarProject.textContent = project.name;
-      dom.titlebarBranch.textContent = project.branch;
-    }
+    dom.titlebarCaption.textContent = "";
     dom.toggleSidebarBtn.classList.toggle("is-on", state.sidebarOpen);
-    dom.toggleDockBtn.classList.toggle("is-on", state.dockOpen);
+    dom.toggleDockBtn.classList.toggle("is-on", state.dockOpen && state.route === "chat");
+    dom.backBtn.disabled = state.historyIndex <= 0;
+    dom.forwardBtn.disabled = state.historyIndex >= state.history.length - 1;
   }
 
   function filterCounts() {
@@ -1201,24 +1185,21 @@
   }
 
   function renderSidebar() {
-    renderFilterRow();
-    const query = state.query.trim().toLowerCase();
+    document.getElementById("chatCount").textContent = "";
+    document.getElementById("scheduledNavBtn").classList.toggle("is-active", state.route === "scheduled");
+    document.getElementById("sidebarProjects").innerHTML = projects.map((project) => `<button type="button" data-sidebar-project="${esc(project.id)}">${icon("folder")}<span>${esc(project.name)}</span>${icon("chevron-right")}</button>`).join("");
+    for (const [button, page] of [[dom.newSessionBtn, "chat"], [dom.searchNavBtn, "search"], [dom.capabilitiesBtn, "plugins"], [dom.projectNavBtn, "projects"], [dom.sidebarSettingsBtn, "settings"]]) {
+      const selected = state.route === page && (page !== "chat" || state.welcome);
+      button.classList.toggle("is-active", selected);
+      if (selected) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+    const query = "";
     const visible = [];
     for (const project of projects) {
       const list = project.sessions
         .map((id) => sessions[id])
-        .filter(Boolean)
-        .filter((session) => {
-          if (query && !session.title.toLowerCase().includes(query)) return false;
-          if (state.filter === "active" && !["running", "awaiting"].includes(session.status)) return false;
-          if (
-            state.filter === "review" &&
-            !(session.changes && session.changes.files && session.changes.files.length && !allFilesReviewed(session))
-          ) {
-            return false;
-          }
-          return true;
-        });
+        .filter(Boolean);
       if (list.length) visible.push({ project, list });
     }
 
@@ -1240,7 +1221,7 @@
           .map(({ session, depth }) => {
             const branchCount = list.filter((item) => item.parent === session.id).length;
             return `
-            <button class="session-row${state.activeId === session.id && !state.welcome ? " is-active" : ""}${depth ? " is-child" : ""}"
+            <button class="session-row${state.route === "chat" && state.activeId === session.id && !state.welcome ? " is-active" : ""}${depth ? " is-child" : ""}"
               type="button" data-session="${esc(session.id)}" title="${esc(session.title)}"
               ${depth ? `data-depth="${depth}"` : ""}>
               <span class="session-row-top">
@@ -1249,7 +1230,7 @@
                 <span class="session-title">${esc(session.title)}</span>
                 ${branchCount ? `<span class="session-branch-count" title="${branchCount} branch${branchCount === 1 ? "" : "es"}">${icon("fork")}${branchCount}</span>` : ""}
               </span>
-              <span class="session-meta">${sessionMetaHtml(session)}</span>
+              <span class="session-meta">${esc(session.updated || "")}</span>
             </button>
           `;
           })
@@ -1275,24 +1256,10 @@
   }
 
   function renderSessionbar() {
+    if (state.route !== "chat") return;
     const session = activeSession();
     if (!session) {
-      const project = activeProject();
-      dom.sessionbar.innerHTML = `
-        <div class="sessionbar-main">
-          <div class="sessionbar-title-row">
-            <span class="sessionbar-path">${esc(project.name)}<span class="sessionbar-sep">/</span>${esc(project.branch)}</span>
-            <span class="sessionbar-sep">/</span>
-            <h1 class="sessionbar-title">New session</h1>
-            ${statusPill(null)}
-          </div>
-        </div>
-        <div class="sessionbar-actions">
-          <button class="icon-btn" type="button" data-toggle-dock aria-label="Toggle right panel" title="Toggle right panel">
-            ${icon("panel-right")}
-          </button>
-        </div>
-      `;
+      dom.sessionbar.innerHTML = "";
       return;
     }
     const project = projectById(session.project);
@@ -1374,10 +1341,11 @@
         : `${session.env || "Local"} · ${session.branch}`
       : `Local · ${project.branch}`;
 
+    dom.approvalChip.querySelector(".icon use").setAttribute("href", "#i-hand");
     dom.approvalChip.querySelector(".chip-label").textContent = PERMISSIONS[approval].label;
     dom.approvalChip.querySelector(".icon").style.color = approval === "plan" ? "var(--info)" : "";
     dom.envChip.querySelector(".chip-label").textContent = envLabel;
-    dom.modelChipLabel.textContent = info.label;
+    dom.modelChipLabel.innerHTML = `${esc(info.label)} <span class="model-effort">${esc(currentThinking())}</span>`;
     dom.ctxPillLabel.textContent = `${formatTokens(context.used)} / ${formatTokens(context.limit)}`;
     dom.ctxRing.style.setProperty("--ctx-p", `${Math.min(100, percent)}%`);
 
@@ -1389,7 +1357,7 @@
             ? "Approve the command above, or ask a follow-up…"
             : "Ask nulo to build, debug, or explain…";
     } else {
-      dom.composerInput.placeholder = "What should we build?";
+      dom.composerInput.placeholder = "Do anything";
     }
 
     const approvalBlock = session ? pendingApproval(session) : null;
@@ -2015,7 +1983,7 @@
           { id: "terminal", label: "Open terminal", sub: "Commands run by this session", hint: "", icon: "terminal", run: () => openDockTab("terminal") },
           { id: "compact", label: "Compact context", sub: "Summarize the older window", hint: "", icon: "compress", run: () => compactActiveSession() },
           { id: "fork", label: "Fork current session", sub: "Branch from the current leaf", hint: "", icon: "fork", run: () => forkActiveSession() },
-          { id: "theme", label: "Toggle theme", sub: state.theme === "moss" ? "Switch to paper" : "Switch to moss", hint: "", icon: state.theme === "moss" ? "sun" : "moon", run: () => setTheme(state.theme === "moss" ? "paper" : "moss") },
+          { id: "theme", label: "Toggle theme", sub: state.theme === "moss" ? "Switch to neutral" : "Switch to moss", hint: "", icon: state.theme === "moss" ? "sun" : "moon", run: () => setTheme(state.theme === "moss" ? "paper" : "moss") },
         ],
       },
       {
@@ -2110,21 +2078,29 @@
   }
 
   function openPalette() {
-    if (state.settingsOpen) closeSettings();
+    state.paletteReturnFocus = document.activeElement;
     closePopover();
+    closeWorkspaceSwitcher();
+    closeSessionMenu();
     state.paletteOpen = true;
     state.paletteQuery = "";
     state.paletteIndex = 0;
     dom.paletteOverlay.hidden = false;
     dom.paletteInput.value = "";
     renderPalette();
-    window.setTimeout(() => dom.paletteInput.focus(), 20);
+    window.setTimeout(() => { if (state.paletteOpen) dom.paletteInput.focus(); }, 20);
   }
 
   function closePalette() {
     state.paletteOpen = false;
     dom.paletteOverlay.hidden = true;
-    dom.sessionSearch.focus({ preventScroll: true });
+    const opener = state.paletteReturnFocus;
+    const fallback = state.route === "chat" ? [dom.composerInput, document.querySelector(".floating-chat-heading"), dom.conversation]
+      : state.route === "search" ? [dom.sessionSearch]
+      : state.settingsOpen ? [dom.settingsNav.querySelector("[data-settings-back]"), dom.settingsContent.querySelector("input, button, [tabindex]")]
+      : [dom.destinationTitle];
+    [opener, ...fallback].find((node) => node?.isConnected && node !== document.body && node.getClientRects().length && !dom.paletteOverlay.contains(node))?.focus({ preventScroll: true });
+    state.paletteReturnFocus = null;
   }
 
   /* ----------------------------------------------------------------------
@@ -2132,25 +2108,71 @@
      ---------------------------------------------------------------------- */
 
   const SETTINGS_SECTIONS = [
-    { id: "general", label: "General", icon: "settings" },
-    { id: "providers", label: "Providers & models", icon: "cpu", badge: String(DATA.providers.length) },
-    { id: "capabilities", label: "Capabilities", icon: "plug", badge: "3" },
-    { id: "appearance", label: "Appearance", icon: "sun" },
-    { id: "shortcuts", label: "Shortcuts", icon: "keyboard" },
-    { id: "about", label: "About", icon: "info" },
+    { id: "general", label: "General", icon: "settings", group: "App" },
+    { id: "appearance", label: "Appearance", icon: "sun", group: "App" },
+    { id: "notifications", label: "Notifications", icon: "bell", group: "App" },
+    { id: "voice", label: "Voice", icon: "mic", group: "App" },
+    { id: "configuration", label: "Configuration", icon: "shield", group: "App" },
+    { id: "personalization", label: "Personalization", icon: "compass", group: "App" },
+    { id: "mini-pets", label: "Mini & Pets", icon: "pet", group: "App" },
+    { id: "shortcuts", label: "Keyboard shortcuts", icon: "keyboard", group: "App" },
+    { id: "archived", label: "Archived chats", icon: "archive", group: "Data & Privacy" },
+    { id: "storage", label: "Device storage", icon: "folder", group: "Data & Privacy" },
+    { id: "plugins", label: "Plugins", icon: "integration", group: "Integrations" },
+    { id: "computer-use", label: "Computer use", icon: "cursor", group: "Integrations" },
+    { id: "browser", label: "Browser", icon: "browser", group: "Integrations" },
+    { id: "hooks", label: "Hooks", icon: "plug", group: "Coding" },
+    { id: "code-review", label: "Code Review", icon: "diff", group: "Coding" },
+    { id: "git", label: "Git", icon: "git-branch", group: "Coding" },
+    { id: "environments", label: "Environments", icon: "terminal", group: "Coding" },
+    { id: "worktrees", label: "Worktrees", icon: "git-branch", group: "Coding" },
+    { id: "providers", label: "Providers & models", parent: "configuration" },
+    { id: "capabilities", label: "Skills & MCP", parent: "configuration" },
+    { id: "usage", label: "Usage", parent: "configuration" },
+    { id: "about", label: "About", parent: "configuration" },
   ];
 
   function renderSettingsNav() {
-    dom.settingsNav.innerHTML = SETTINGS_SECTIONS.map(
-      (section) => `
-        <button class="settings-nav-item${state.settingsSection === section.id ? " is-active" : ""}"
-          type="button" data-settings-section="${section.id}">
-          ${icon(section.icon)}
-          <span>${esc(section.label)}</span>
-          ${section.badge ? `<span class="nav-badge">${esc(section.badge)}</span>` : ""}
-        </button>
-      `
-    ).join("");
+    if (!dom.settingsNav.querySelector("[data-settings-search]")) {
+      dom.settingsNav.innerHTML = `
+        <button class="settings-back" type="button" data-settings-back>${icon("arrow-right")}<span>Back to app</span></button>
+        <div class="settings-search">
+          ${icon("search")}
+          <input id="settingsSearch" data-settings-search type="search" placeholder="Search" aria-label="Search settings" aria-controls="settingsNavResults" autocomplete="off" spellcheck="false">
+          <button type="button" data-settings-clear aria-label="Clear settings search" hidden>${icon("x")}</button>
+        </div>
+        <div class="settings-nav-results" id="settingsNavResults"></div>`;
+    }
+    const query = dom.settingsNav.querySelector("[data-settings-search]").value;
+    const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const active = SETTINGS_SECTIONS.find((section) => section.id === state.settingsSection);
+    const sections = SETTINGS_SECTIONS.filter((section) => !section.parent && terms.every((term) => `${section.group} ${section.label}`.toLowerCase().includes(term)));
+    const paths = {
+      settings: '<path d="m10 3-1 3-3 1-2 3 2 2v3l3 2 1 3h4l1-3 3-2v-3l2-2-2-3-3-1-1-3z"/><circle cx="12" cy="12" r="3"/>',
+      bell: '<path d="M5 16h14l-2-3V9a5 5 0 0 0-10 0v4zM10 20h4"/>',
+      mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11v1a6 6 0 0 0 12 0v-1M12 18v3M9 21h6"/>',
+      shield: '<path d="M12 3 4.5 6v6c0 5 7.5 9 7.5 9s7.5-4 7.5-9V6Z"/><path d="m7.5 9 3 2-3 2m5.5 1h3"/>',
+      compass: '<circle cx="12" cy="12" r="9"/><path d="m14 6-1 5 5 1-5 1-1 5-1-5-5-1 5-1Z"/>',
+      keyboard: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m13 6-5 7h4l-1 5 5-8h-4Z"/>',
+      pet: '<ellipse cx="12" cy="12" rx="7.5" ry="9"/><path d="M9 10v3m6-3v3"/>',
+      plug: '<path d="M12 8v12m-7-8H3v3c0 4 5 6 9 6s9-2 9-6v-3h-2M7 17l5 4 5-4"/><circle cx="12" cy="5" r="3"/>',
+      diff: '<path d="M6 8v9m12-1v-4a6 6 0 0 0-6-6H9m3-3L9 6l3 3"/><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="18" r="2"/>',
+      archive: '<rect x="4" y="8" width="16" height="13" rx="2"/><path d="M3 4h18v4H3zM9 12h6"/>',
+      cursor: '<path d="m4 3 6 17 3-7 7-3z"/>',
+      browser: '<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M7 8h.01M11 8h.01"/>',
+      integration: '<path d="M9 11a4 4 0 0 1 7-4l3 5a4 4 0 0 1-5 6M15 11a4 4 0 0 1-1 8l-6 1a4 4 0 0 1-4-6M13 15a4 4 0 0 1-6-5l3-5a4 4 0 0 1 7 0"/>',
+    };
+    dom.settingsNav.querySelector("[data-settings-clear]").hidden = !query;
+    dom.settingsNav.querySelector(".settings-nav-results").innerHTML = [...new Set(sections.map((section) => section.group))].map((group) => `
+      <div class="settings-nav-group">
+        <h2 class="settings-nav-group-title">${esc(group)}</h2>
+        ${sections.filter((section) => section.group === group).map((section) => {
+          const selected = section.id === (active?.parent || state.settingsSection);
+          return `<button class="settings-nav-item${selected ? " is-active" : ""}" type="button" data-settings-section="${section.id}"${selected ? ' aria-current="page"' : ""}>
+            ${paths[section.icon] ? `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[section.icon]}</svg>` : icon(section.icon)}<span>${esc(section.label)}</span>
+          </button>`;
+        }).join("")}
+      </div>`).join("") || `<p class="settings-search-empty" role="status">No settings found for “${esc(query)}”.</p>`;
   }
 
   function modelOptions(selected) {
@@ -2174,73 +2196,32 @@
     const info = modelInfo(currentModelSpec());
     return `
       <section class="settings-section">
-        <div class="settings-section-head">
-          <h3>General</h3>
-          <p>Defaults for new sessions. The active session keeps its own model, thinking level, and permission mode.</p>
-        </div>
+        <div class="settings-section-head"><h3>General</h3></div>
+        <h4 class="settings-subheading">Permissions</h4>
         <div class="settings-group">
           <div class="setting-row">
-            <span class="setting-copy">
-              <span class="setting-label">Default model</span>
-              <span class="setting-desc">${esc(info.provider ? info.provider.name : "—")} · ${formatTokens(info.context)} context</span>
-            </span>
-            <span class="setting-control wide">
-              <select class="select" id="settingsDefaultModel" aria-label="Default model">
-                ${modelOptions(currentModelSpec())}
-              </select>
-            </span>
-          </div>
-          <div class="setting-row">
-            <span class="setting-copy">
-              <span class="setting-label">Thinking level</span>
-              <span class="setting-desc">Reasoning budget for new turns.</span>
-            </span>
-            <span class="setting-control">
-              <select class="select" id="settingsThinking" aria-label="Thinking level">
-                ${EFFORT_LEVELS.map(
-                  (level) => `<option value="${level}"${level === currentThinking() ? " selected" : ""}>${level}</option>`
-                ).join("")}
-              </select>
-            </span>
-          </div>
-          <div class="setting-row">
-            <span class="setting-copy">
-              <span class="setting-label">Permission mode</span>
-              <span class="setting-desc">Controls edits and command approvals.</span>
-            </span>
-            <span class="setting-control">
-              <select class="select" id="settingsPermission" aria-label="Permission mode">
-                ${Object.entries(PERMISSIONS)
-                  .map(
-                    ([id, item]) =>
-                      `<option value="${id}"${id === currentApproval() ? " selected" : ""}>${esc(item.label)}</option>`
-                  )
-                  .join("")}
-              </select>
-            </span>
-          </div>
-          <div class="setting-row">
-            <span class="setting-copy">
-              <span class="setting-label">Session directory</span>
-              <span class="setting-desc">JSONL sessions, one tree per file.</span>
-            </span>
-            <span class="setting-control">
-              <code class="readonly-code">${esc(DATA.meta.sessionDir)}</code>
-            </span>
-          </div>
-          <div class="setting-row">
-            <span class="setting-copy">
-              <span class="setting-label">Runtime</span>
-              <span class="setting-desc">The host embeds the nulo SDK directly.</span>
-            </span>
-            <span class="setting-control">
-              <code class="readonly-code">${esc(DATA.meta.runtime)}</code>
-            </span>
+            <span class="setting-copy"><span class="setting-label">Permission mode</span><span class="setting-desc">Choose when to ask before edits and commands.</span></span>
+            <span class="setting-control"><select class="select" id="settingsPermission" aria-label="Permission mode">
+              ${Object.entries(PERMISSIONS).map(([id, item]) => `<option value="${id}"${id === currentApproval() ? " selected" : ""}>${esc(item.label)}</option>`).join("")}
+            </select></span>
           </div>
         </div>
-        <p class="setting-note">The host reads and writes <code>~/.nulo/agent/settings.json</code>. Provider credentials live in <code>models.json</code>.</p>
-      </section>
-    `;
+        <h4 class="settings-subheading">General</h4>
+        <div class="settings-group">
+          <div class="setting-row">
+            <span class="setting-copy"><span class="setting-label">Default model</span><span class="setting-desc">${esc(info.provider ? info.provider.name : "—")} · ${formatTokens(info.context)} context</span></span>
+            <span class="setting-control wide"><select class="select" id="settingsDefaultModel" aria-label="Default model">${modelOptions(currentModelSpec())}</select></span>
+          </div>
+          <div class="setting-row">
+            <span class="setting-copy"><span class="setting-label">Thinking level</span><span class="setting-desc">Reasoning effort for new turns.</span></span>
+            <span class="setting-control"><select class="select" id="settingsThinking" aria-label="Thinking level">
+              ${EFFORT_LEVELS.map((level) => `<option value="${level}"${level === currentThinking() ? " selected" : ""}>${level}</option>`).join("")}
+            </select></span>
+          </div>
+          ${renderSettingsDemoRow("fileDestination", "Default file open destination", "Where files and folders open by default.", "select", ["System default", "Editor", "File explorer"], "System default")}
+          ${renderSettingsDemoRow("agentEnvironment", "Agent environment", "Choose the environment for a new task.", "select", ["Windows native", "Linux environment"], "Windows native")}
+        </div>
+      </section>`;
   }
 
   function renderSettingsProviders() {
@@ -2249,7 +2230,7 @@
       <section class="settings-section">
         <div class="settings-section-head">
           <h3>Providers &amp; models</h3>
-          <p>Providers own their model lists. The default model is derived from the selected leaf, not stored twice.</p>
+          <p>Choose a model from the available providers.</p>
         </div>
         <div class="provider-stack">
           ${DATA.providers
@@ -2293,7 +2274,7 @@
             })
             .join("")}
         </div>
-        <p class="setting-note">This prototype keeps provider credentials read-only. In the host, edit <code>~/.nulo/agent/models.json</code> or use the provider plugin API.</p>
+        <p class="setting-note">Provider connection details are sample values. Credentials are read-only in this preview.</p>
         <div class="setting-control" style="margin-top:11px">
           <button class="btn ghost small" type="button" data-setting-action="copy-models-path">${icon("copy")}Copy models.json path</button>
         </div>
@@ -2303,7 +2284,7 @@
 
   function renderSettingsCapabilities() {
     const skills = [
-      { name: "ponytail", desc: "Minimal-change coding mode", on: true },
+      { name: "code-review", desc: "Review changes and explain findings", on: true },
       { name: "vision", desc: "Delegate image understanding", on: true },
     ];
     const mcp = [
@@ -2315,25 +2296,29 @@
       { name: "scout", desc: "protocol plugin · subagent", on: true },
       { name: "notify", desc: "shared library · hooks", on: true },
     ];
-    const capRow = (item, group, iconName) => `
+    const capRow = (item, group, iconName) => {
+      const key = `${group}:${item.name}`;
+      const on = state.capabilities.has(key) ? state.capabilities.get(key) : item.on;
+      return `
       <div class="cap-row">
         <span class="cap-icon">${icon(iconName)}</span>
         <span class="cap-copy">
           <span class="cap-name">${esc(item.name)}</span>
           <span class="cap-desc">${esc(item.desc)}</span>
         </span>
-        <span class="status-chip ${item.on ? "ok" : "off"}">${item.on ? "on" : "off"}</span>
+        <span class="status-chip ${on ? "ok" : "off"}">${on ? "enabled in demo" : "disabled in demo"}</span>
         <label class="toggle" title="Toggle ${esc(item.name)}">
-          <input type="checkbox" data-cap="${esc(group)}:${esc(item.name)}"${item.on ? " checked" : ""}>
+          <input type="checkbox" aria-label="Enable ${esc(item.name)} in demo" data-cap="${esc(group)}:${esc(item.name)}"${on ? " checked" : ""}>
           <span class="toggle-track"></span>
         </label>
       </div>
     `;
+    };
     return `
       <section class="settings-section">
         <div class="settings-section-head">
-          <h3>Capabilities</h3>
-          <p>Skills, MCP servers, and plugins loaded for this workspace. Toggles are visual only in the prototype.</p>
+          <h3>${state.route === "plugins" || state.settingsSection === "plugins" ? "Plugins" : "Skills &amp; MCP"}</h3>
+          <p>Local sample capabilities. These switches never connect servers, load plugins, or run tools.</p>
         </div>
         <div class="cap-group-title">Skills</div>
         <div class="cap-list">${skills.map((item) => capRow(item, "skill", "sparkles")).join("")}</div>
@@ -2341,14 +2326,14 @@
         <div class="cap-list">${mcp.map((item) => capRow(item, "mcp", "server")).join("")}</div>
         <div class="cap-group-title">Plugins</div>
         <div class="cap-list">${plugins.map((item) => capRow(item, "plugin", "package")).join("")}</div>
-        <p class="setting-note">Discovery follows <code>~/.nulo/agent/plugins</code>, <code>extensions</code>, and the trusted project's <code>.nulo/plugins</code>.</p>
+        <p class="setting-note">Sample switches keep their state while this preview is open.</p>
       </section>
     `;
   }
 
   function renderSettingsAppearance() {
     const themeOption = (id, name, desc, cls) => `
-      <button class="theme-option${state.theme === id ? " is-selected" : ""}" type="button" data-theme-option="${id}">
+      <button class="theme-option${state.theme === id ? " is-selected" : ""}" type="button" data-theme-option="${id}" aria-pressed="${state.theme === id}">
         <span class="theme-preview ${cls}">
           <span class="theme-preview-sidebar"></span>
           <span class="theme-preview-main">
@@ -2368,11 +2353,11 @@
       <section class="settings-section">
         <div class="settings-section-head">
           <h3>Appearance</h3>
-          <p>The shell stays terminal-adjacent: dense metadata, quiet surfaces, one green accent.</p>
+          <p>Choose how the app looks and feels.</p>
         </div>
         <div class="theme-grid">
-          ${themeOption("moss", "Moss", "nulo default", "moss")}
-          ${themeOption("paper", "Paper", "light", "paper")}
+          ${themeOption("paper", "Light", "Neutral", "paper")}
+          ${themeOption("moss", "Dark", "Moss", "moss")}
         </div>
         <div class="settings-group" style="margin-top:14px">
           <div class="setting-row">
@@ -2394,7 +2379,7 @@
             </span>
             <span class="setting-control">
               <label class="toggle">
-                <input type="checkbox" data-pref="reasoning"${state.reasoning ? " checked" : ""}>
+                <input type="checkbox" data-pref="reasoning" aria-label="Reasoning summaries"${state.reasoning ? " checked" : ""}>
                 <span class="toggle-track"></span>
               </label>
             </span>
@@ -2406,7 +2391,7 @@
             </span>
             <span class="setting-control">
               <label class="toggle">
-                <input type="checkbox" data-pref="timestamps"${state.timestamps ? " checked" : ""}>
+                <input type="checkbox" data-pref="timestamps" aria-label="Timestamps"${state.timestamps ? " checked" : ""}>
                 <span class="toggle-track"></span>
               </label>
             </span>
@@ -2418,7 +2403,7 @@
             </span>
             <span class="setting-control">
               <label class="toggle">
-                <input type="checkbox" data-pref="motion"${state.motion === "reduced" ? " checked" : ""}>
+                <input type="checkbox" data-pref="motion" aria-label="Reduce motion"${state.motion === "reduced" ? " checked" : ""}>
                 <span class="toggle-track"></span>
               </label>
             </span>
@@ -2433,7 +2418,7 @@
       <section class="settings-section">
         <div class="settings-section-head">
           <h3>Keyboard shortcuts</h3>
-          <p>Every action in the shell has a keyboard path. Modifiers work with Ctrl or Cmd.</p>
+          <p>Shortcuts available in this preview. Use Ctrl or Cmd for modifiers.</p>
         </div>
         ${DATA.shortcuts
           .map(
@@ -2465,7 +2450,7 @@
       <section class="settings-section">
         <div class="settings-section-head">
           <h3>About</h3>
-          <p>A desktop host for the nulo session SDK — Pi-compatible, local-first, Go-native.</p>
+          <p>nulo desktop design preview.</p>
         </div>
         <div class="about-card">
           <div class="about-brand">
@@ -2477,16 +2462,12 @@
             <span class="about-version">v${esc(DATA.meta.version)}</span>
           </div>
           <dl class="about-meta">
-            <dt>runtime</dt><dd>${esc(DATA.meta.runtime)}</dd>
-            <dt>config root</dt><dd>${esc(DATA.meta.agentDir)}</dd>
-            <dt>workspace</dt><dd>${esc(DATA.meta.cwd)}</dd>
-            <dt>session store</dt><dd>${esc(DATA.meta.sessionDir)}</dd>
-            <dt>SDK surface</dt><dd>CreateAgentSessionServices · Session.Subscribe · Send</dd>
-            <dt>references</dt><dd>Codex app · Claude Code desktop · OpenCode</dd>
+            <dt>version</dt><dd>${esc(DATA.meta.version)}</dd>
+            <dt>edition</dt><dd>Desktop preview</dd>
+            <dt>data</dt><dd>Local sample content</dd>
           </dl>
           <p class="about-note">
-            This is a design prototype: approvals, diffs, plans, and context meters are local fixtures.
-            The desktop host is expected to render the same surfaces from <code>sdk.Session</code> events.
+            A local design preview. No account or service connection is required.
           </p>
         </div>
         <div class="setting-control" style="margin-top:12px">
@@ -2497,14 +2478,153 @@
     `;
   }
 
+  function renderSettingsDemoRow(key, label, description, type, options = [], initial = "") {
+    const values = state.settingsDemo.values;
+    if (values[key] === undefined) values[key] = initial;
+    const value = values[key];
+    const attributes = `id="settings-demo-${key}" data-settings-demo="${key}" aria-label="${esc(label)}" aria-describedby="settings-desc-${key}"`;
+    let control;
+    if (type === "toggle") control = `<label class="toggle"><input type="checkbox" ${attributes}${value ? " checked" : ""}><span class="toggle-track"></span></label>`;
+    else if (type === "select") control = `<select class="select" ${attributes}>${options.map((option) => `<option${option === value ? " selected" : ""}>${esc(option)}</option>`).join("")}</select>`;
+    else if (type === "textarea") control = `<textarea class="text-input settings-textarea" ${attributes} maxlength="2000" rows="4">${esc(value)}</textarea>`;
+    else control = `<input class="text-input" type="${type}" ${attributes} value="${esc(value)}" maxlength="160" autocomplete="off">`;
+    return `<div class="setting-row${type === "textarea" ? " is-stacked" : ""}"><label class="setting-copy" for="settings-demo-${key}"><span class="setting-label">${esc(label)}</span><span class="setting-desc" id="settings-desc-${key}">${esc(description)}</span></label><span class="setting-control">${control}</span></div>`;
+  }
+
+  // Page controls below are local design fixtures; only the navigation has a current visual reference.
+  function renderSettingsPreview(section) {
+    const demo = state.settingsDemo;
+    const row = renderSettingsDemoRow;
+    let description = "";
+    let content = "";
+    if (section === "notifications") {
+      description = "Choose when you hear from the app.";
+      content = `<div class="settings-group">
+        ${row("notifyComplete", "Task completed", "Notify me when a task is ready to review.", "toggle", [], true)}
+        ${row("notifyApproval", "Approval needed", "Notify me when a task needs my attention.", "toggle", [], true)}
+        ${row("notificationSound", "Sound", "Choose a sound for notifications.", "select", ["None", "Soft", "Bell"], "Soft")}
+      </div><div class="settings-actions"><button class="btn ghost small" type="button" data-setting-action="sample-notification">Show sample notification</button></div>`;
+    } else if (section === "voice") {
+      description = "Set up voice input and choose a voice.";
+      content = `<div class="settings-group">
+        ${row("microphone", "Input device", "Sample devices for this design.", "select", ["Default microphone", "External microphone"], "Default microphone")}
+        ${row("voiceLanguage", "Language", "Language used for voice input.", "select", ["Automatic", "English", "Chinese"], "Automatic")}
+        ${row("voice", "Voice", "Choose a sample voice.", "select", ["Voice A", "Voice B"], "Voice A")}
+        ${row("pushToTalk", "Push to talk", "Hold the voice shortcut to speak.", "toggle", [], false)}
+      </div><div class="settings-actions"><button class="btn ghost small" type="button" data-setting-action="sample-voice">Preview voice selection</button></div>`;
+    } else if (section === "configuration") {
+      description = "Permissions, model connections, and app information.";
+      content = `<h4 class="settings-subheading">Permissions</h4><div class="settings-group">
+        ${row("approvalPolicy", "Approval policy", "Choose when to ask for approval.", "select", ["On request", "On failure", "Never"], "On request")}
+        ${row("sandbox", "Sandbox settings", "Choose the access level shown in this preview.", "select", ["Read only", "Workspace write", "Full access"], "Read only")}
+      </div>${demo.values.sandbox === "Full access" ? '<p class="setting-note">Full access is a sample selection here. It does not grant access or run commands.</p>' : ""}
+      <h4 class="settings-subheading">More settings</h4><div class="settings-group">${SETTINGS_SECTIONS.filter((item) => item.parent === "configuration").map((item) => `<button class="settings-link-row" type="button" data-settings-section="${item.id}"><span>${esc(item.label)}</span>${icon("chevron-right")}</button>`).join("")}</div>`;
+    } else if (section === "personalization") {
+      description = "Choose how the app responds to you.";
+      content = `<div class="settings-group">
+        ${row("displayName", "What should we call you?", "A name to use in responses.", "text")}
+        ${row("responseStyle", "Response style", "Your preferred level of detail.", "select", ["Balanced", "Concise", "Detailed"], "Balanced")}
+        ${row("instructions", "Custom instructions", "Preferences to include with your requests.", "textarea", [], "Keep answers concise and explain tradeoffs.")}
+      </div>`;
+    } else if (section === "mini-pets") {
+      description = "Choose a small companion for the app.";
+      const pet = demo.values.pet || "Cat";
+      content = `<div class="settings-group">${row("showPet", "Show companion", "Keep your companion visible while you work.", "toggle", [], true)}</div>
+        <div class="settings-pet-preview${demo.values.showPet ? "" : " is-hidden"}" aria-label="${esc(pet)} preview"><svg viewBox="0 0 64 64" aria-hidden="true">${pet === "Cat" ? '<path d="M16 25V10l13 9h6l13-9v15"/>' : pet === "Dog" ? '<path d="M19 22 9 13 6 34l12 3M45 22l10-9 3 21-12 3"/>' : ""}<rect x="16" y="20" width="32" height="30" rx="12"/><path d="M25 31v4M39 31v4M28 42q4 4 8 0"/></svg><span>${esc(pet)}</span></div>
+        <div class="settings-pet-options">${["Mini", "Cat", "Dog"].map((name) => `<button class="btn ghost" type="button" data-settings-pet="${name}" aria-pressed="${pet === name}">${name}</button>`).join("")}</div>`;
+    } else if (section === "archived") {
+      description = "Restore a chat to your chat list. Sample chats are shown here.";
+      content = `<div class="settings-group">${demo.archivedChats.length ? demo.archivedChats.map((chat) => `<div class="setting-row"><span class="setting-copy"><span class="setting-label">${esc(chat.title)}</span><span class="setting-desc">Sample project · Archived</span></span><button class="btn ghost small" type="button" data-setting-action="restore-chat" data-archive-id="${chat.id}">Restore</button></div>`).join("") : '<div class="settings-empty">No archived chats.</div>'}</div>`;
+    } else if (section === "storage") {
+      description = "Manage local storage on this device. Sizes below are sample values.";
+      content = `<div class="settings-storage-summary"><strong>${demo.cacheCleared ? "12" : "48"} MB</strong><span>Used by this preview</span></div><div class="settings-group">
+        <div class="setting-row"><span class="setting-copy"><span class="setting-label">Chats</span><span class="setting-desc">Sample chat history.</span></span><span>12 MB</span></div>
+        <div class="setting-row"><span class="setting-copy"><span class="setting-label">Cache</span><span class="setting-desc">Temporary content that can be cleared.</span></span><span>${demo.cacheCleared ? "0" : "36"} MB</span><button class="btn ghost small" type="button" data-setting-action="clear-cache"${demo.cacheCleared ? " disabled" : ""}>Clear cache</button></div>
+      </div>`;
+    } else if (section === "computer-use") {
+      description = "Choose how computer tasks ask for permission.";
+      content = `<div class="settings-group">${row("computerUse", "Computer use", "Enable the sample setup controls.", "toggle", [], false)}${row("computerApproval", "Ask before interacting", "Review actions before they are applied.", "toggle", [], true)}</div>
+        <div class="settings-actions"><button class="btn ghost small" type="button" data-setting-action="computer-setup"${demo.values.computerUse ? "" : " disabled"}>Preview setup</button></div>
+        ${demo.computerSetup ? `<div class="settings-group">${row("display", "Display", "Sample display selection. No screen is captured or controlled.", "select", ["Main display", "Second display"], "Main display")}</div>` : ""}`;
+    } else if (section === "browser") {
+      description = "Choose a browser profile for web tasks.";
+      content = `<div class="settings-group">
+        ${row("browserProfile", "Profile", "Sample profile selection.", "select", ["Default", "Separate profile"], "Separate profile")}
+        ${row("browserApproval", "Ask before using signed-in sites", "Review access to sites that require an account.", "toggle", [], true)}
+        <div class="setting-row"><span class="setting-copy"><span class="setting-label">Connection preview</span><span class="setting-desc">${demo.browserConnected ? "Connected · sample only" : "Not connected"}</span></span><button class="btn ghost small" type="button" data-setting-action="browser-connect">${demo.browserConnected ? "Reset preview" : "Preview connection"}</button></div>
+      </div>`;
+    } else if (section === "environments") {
+      description = "Local environments describe how a project is set up.";
+      content = `<div class="settings-section-toolbar"><h4>Select a project</h4><button class="btn ghost small" type="button" data-setting-action="${demo.environmentAdded ? "remove-environment" : "add-environment"}">${demo.environmentAdded ? "Remove sample" : "Add project"}</button></div>
+        <div class="settings-group">${demo.environmentAdded ? `<div class="setting-row"><span class="setting-copy"><span class="setting-label">Sample project</span><span class="setting-desc">Local environment</span></span>${icon("folder")}</div>${row("setupCommand", "Setup commands", "Sample commands only; editing does not execute them.", "textarea", [], "npm install")}` : '<div class="settings-empty"><p>No projects yet. Add one to configure a local environment.</p><button class="btn primary small" type="button" data-setting-action="add-environment">Add project</button></div>'}</div>`;
+    } else if (section === "worktrees") {
+      description = "Worktrees created for your tasks appear here.";
+      content = `<div class="settings-section-toolbar"><h4>${demo.worktreeAdded ? "Sample worktree" : "No worktrees yet"}</h4><button class="icon-btn" type="button" aria-label="Refresh worktrees" data-setting-action="refresh-worktrees">${icon("refresh")}</button></div>
+        <div class="settings-group">${demo.worktreeAdded ? '<div class="setting-row"><span class="setting-copy"><span class="setting-label">design/settings</span><span class="setting-desc">Sample project · Local worktree</span></span><button class="btn ghost small" type="button" data-setting-action="remove-worktree">Remove sample</button></div>' : '<div class="settings-empty">Worktrees created for your tasks will appear here.</div>'}</div>
+        ${demo.worktreeAdded ? "" : '<div class="settings-actions"><button class="btn ghost small" type="button" data-setting-action="sample-worktree">Show sample worktree</button></div>'}`;
+    } else if (["hooks", "code-review", "git"].includes(section)) {
+      description = "The navigation is confirmed in the current app. This page's content is awaiting a matching reference.";
+      content = '<div class="settings-empty" data-reference="unverified">Content reference pending.</div>';
+    } else if (section === "usage") {
+      description = "Sample activity for this design preview.";
+      content = `<div class="settings-group">${row("usagePeriod", "Period", "Choose a sample reporting period.", "select", ["Last 7 days", "Last 30 days"], "Last 7 days")}</div><div class="settings-usage-grid"><div><strong>${demo.values.usagePeriod === "Last 30 days" ? "96" : "24"}</strong><span>Tasks</span></div><div><strong>${demo.values.usagePeriod === "Last 30 days" ? "192k" : "48k"}</strong><span>Tokens</span></div></div>`;
+    }
+    const title = SETTINGS_SECTIONS.find((item) => item.id === section)?.label || "General";
+    return `<section class="settings-section"><div class="settings-section-head"><h3>${esc(title)}</h3><p>${esc(description)}</p></div>${content}</section>`;
+  }
+
+  function settingsContext() {
+    return {
+      esc, icon, demo: state.settingsDemo, row: renderSettingsDemoRow, rerender: renderSettings, toast, projects,
+      onColorMode(mode) {
+        if (!["system", "light", "dark"].includes(mode)) return;
+        state.settingsDemo.values.extraColorMode = mode;
+        state.theme = mode === "dark" ? "moss" : "paper";
+        savePrefs();
+        applyShell();
+      },
+    };
+  }
+
+  function destinationsContext() {
+    const scheduled = state.route === "scheduled";
+    return {
+      esc, icon, tasks: scheduledPreviews, demo: state.settingsDemo,
+      host: scheduled ? dom.destinationResults : dom.settingsContent,
+      rerender: scheduled ? renderScheduled : renderSettings, toast, projects,
+      modelLabel: () => modelLabel(currentModelSpec()),
+    };
+  }
+
+  function closeDesignDialogs(host) {
+    host.querySelectorAll("dialog[open]").forEach((dialog) => { dialog.close(); dialog.remove(); });
+  }
+
   function renderSettings() {
+    const standalone = state.route === "plugins";
+    const section = standalone ? "plugins" : state.settingsSection;
+    const entry = SETTINGS_SECTIONS.find((item) => item.id === section);
+    document.getElementById("settingsTitle").textContent = standalone ? "Plugins" : "Settings";
+    dom.settingsNav.hidden = standalone;
     renderSettingsNav();
-    if (state.settingsSection === "providers") dom.settingsContent.innerHTML = renderSettingsProviders();
-    else if (state.settingsSection === "capabilities") dom.settingsContent.innerHTML = renderSettingsCapabilities();
-    else if (state.settingsSection === "appearance") dom.settingsContent.innerHTML = renderSettingsAppearance();
-    else if (state.settingsSection === "shortcuts") dom.settingsContent.innerHTML = renderSettingsShortcuts();
-    else if (state.settingsSection === "about") dom.settingsContent.innerHTML = renderSettingsAbout();
-    else dom.settingsContent.innerHTML = renderSettingsGeneral();
+    const renderers = {
+      general: renderSettingsGeneral, providers: renderSettingsProviders,
+      capabilities: renderSettingsCapabilities, plugins: renderSettingsCapabilities,
+      appearance: renderSettingsAppearance, shortcuts: renderSettingsShortcuts, about: renderSettingsAbout,
+    };
+    dom.settingsContent.dataset.settingsPage = section;
+    const ctx = settingsContext();
+    const content = window.CodexSettingsExtra?.render(section, ctx)
+      ?? window.CodexSettingsCore?.render(section, ctx)
+      ?? (section === "plugins" ? window.CodexDestinations?.renderPlugins(destinationsContext()) : null)
+      ?? (renderers[section] ? renderers[section]() : renderSettingsPreview(section));
+    closeDesignDialogs(dom.settingsContent);
+    dom.settingsContent.innerHTML = `${entry?.parent ? `<div class="settings-subpage-nav"><button type="button" data-settings-section="configuration">${icon("chevron-left")}Configuration</button></div>` : ""}${content}<p class="settings-inline-status" role="status">${esc(state.settingsDemo.messages[section] || "")}</p>`;
+    const heading = dom.settingsContent.querySelector("h3");
+    if (heading) heading.tabIndex = -1;
+    if (!standalone && !dom.settingsPageMount.contains(document.activeElement)) {
+      dom.settingsNav.querySelector("[data-settings-back]")?.focus({ preventScroll: true });
+    }
   }
 
   function handleSessionAction(action) {
@@ -2521,6 +2641,7 @@
     const session = activeSession();
     if (!session) return;
     state.dialogMode = mode;
+    state.dialogSessionId = session.id;
     state.dialogReturnFocus = document.activeElement;
     dom.dialogOverlay.hidden = false;
     if (mode === "commit") {
@@ -2567,6 +2688,7 @@
 
   function closeSessionDialog() {
     state.dialogMode = null;
+    state.dialogSessionId = null;
     dom.dialogOverlay.hidden = true;
     if (state.dialogReturnFocus && document.body.contains(state.dialogReturnFocus)) {
       state.dialogReturnFocus.focus({ preventScroll: true });
@@ -2595,8 +2717,9 @@
   }
 
   function confirmSessionDialog() {
-    const session = activeSession();
-    if (!session || !state.dialogMode) return;
+    if (!state.dialogMode) return;
+    const session = sessions[state.dialogSessionId];
+    if (!session) { closeSessionDialog(); return; }
     if (state.dialogMode === "commit") {
       const message = dom.dialogInput.value.replace(/\s+/g, " ").trim();
       const staged = session.changes && session.changes.files
@@ -2647,23 +2770,335 @@
   }
 
   function openSettings(section = "general") {
-    if (state.paletteOpen) closePalette();
-    closePopover();
-    state.settingsOpen = true;
-    state.settingsSection = section;
     state.settingsReturnFocus = document.activeElement;
-    dom.settingsOverlay.hidden = false;
-    renderSettings();
-    dom.settingsContent.scrollTop = 0;
-    window.setTimeout(() => dom.settingsClose.focus(), 30);
+    navigate({ page: "settings", section });
   }
 
   function closeSettings() {
-    state.settingsOpen = false;
-    dom.settingsOverlay.hidden = true;
-    if (state.settingsReturnFocus && document.body.contains(state.settingsReturnFocus)) {
-      state.settingsReturnFocus.focus({ preventScroll: true });
+    if (!["settings", "plugins"].includes(state.route)) return;
+    if (state.route === "settings" && state.settingsReturnLocation) navigate(state.settingsReturnLocation);
+    else if (state.historyIndex > 0) window.history.back();
+    else navigate(chatLocation());
+  }
+
+  /* ----------------------------------------------------------------------
+     Destinations and browser history. Chat drafts belong to their own view.
+     ---------------------------------------------------------------------- */
+
+  const pageLabel = (page) => ({ chat: "Chat", search: "Search", scheduled: "Scheduled", plugins: "Plugins", projects: "Projects", settings: "Settings" }[page] || "Chat");
+  const chatLocation = () => state.welcome ? { page: "chat", project: state.projectForNew } : { page: "chat", id: state.activeId };
+  const viewKey = () => state.welcome ? `new:${state.projectForNew}` : state.activeId;
+
+  function saveChatView() {
+    if (state.route !== "chat" || state.historyIndex < 0) return;
+    state.chatViews.set(viewKey(), { text: dom.composerInput.value, attachments: state.attachments, scroll: dom.conversationScroll.scrollTop });
+  }
+
+  function restoreChatView() {
+    const view = state.chatViews.get(viewKey());
+    dom.composerInput.value = view?.text || "";
+    state.attachments = view?.attachments || [];
+    renderComposerControls();
+    dom.conversationScroll.scrollTop = view ? view.scroll : state.welcome ? 0 : dom.conversationScroll.scrollHeight;
+  }
+
+  function locationHash(location) {
+    const detail = location.page === "chat" ? location.id || `new/${location.project}` : location.page === "settings" ? location.section || "general" : "";
+    return `#/${location.page}${detail ? "/" + detail : ""}`;
+  }
+
+  function parseLocation() {
+    const [, page, detail, project] = window.location.hash.split("/");
+    if (page === "chat" && sessions[detail]) return { page, id: detail };
+    if (page === "chat" && detail === "new" && projectById(project)) return { page, project };
+    if (["search", "scheduled", "plugins", "projects"].includes(page)) return { page };
+    if (page === "settings") return { page, section: SETTINGS_SECTIONS.some((s) => s.id === detail) ? detail : "general" };
+    return { page: "chat", project: projects[0].id };
+  }
+
+  function navigate(location, options = {}) {
+    if (location.page === "chat" && location.id && !sessions[location.id]) location = { page: "chat", project: projects[0].id };
+    saveChatView();
+    closePopover();
+    closeSlashMenu();
+    closeMentionMenu();
+    closeDesktopMenu();
+    closeWorkspaceSwitcher();
+    closeSessionMenu();
+    desktopWorkspace?.dismissOptions();
+    closeDesignDialogs(dom.settingsContent);
+    closeDesignDialogs(dom.destinationResults);
+    if (state.paletteOpen) closePalette();
+    state.commentDraft = null;
+    state.messageEdit = null;
+    if (state.route !== "settings" && location.page === "settings") state.settingsReturnLocation = state.history[state.historyIndex] || chatLocation();
+    state.route = location.page;
+    state.settingsOpen = ["settings", "plugins"].includes(state.route);
+    if (state.route === "chat") {
+      state.welcome = !location.id;
+      if (location.id) state.activeId = location.id;
+      state.projectForNew = location.project || sessions[location.id]?.project || state.projectForNew;
     }
+    if (state.route === "settings") state.settingsSection = location.section || "general";
+    if (state.route === "plugins") state.settingsSection = "capabilities";
+    if (!options.pop) {
+      if (options.replace) {
+        state.historyIndex = Math.max(0, state.historyIndex);
+        state.history[state.historyIndex] = location;
+        window.history.replaceState({ nulo: true, index: state.historyIndex }, "", locationHash(location));
+      } else if (locationHash(state.history[state.historyIndex] || {}) !== locationHash(location)) {
+        state.history.splice(state.historyIndex + 1);
+        state.history.push(location);
+        state.historyIndex = state.history.length - 1;
+        window.history.pushState({ nulo: true, index: state.historyIndex }, "", locationHash(location));
+      }
+    }
+    if (window.innerWidth <= 900) state.sidebarOpen = false;
+    renderAll();
+    if (state.route === "chat") {
+      restoreChatView();
+      dom.conversation.focus({ preventScroll: true });
+    }
+    else if (state.route === "search") dom.sessionSearch.focus({ preventScroll: true });
+    else if (state.settingsOpen) dom.settingsClose.focus({ preventScroll: true });
+    else dom.destinationTitle.focus({ preventScroll: true });
+  }
+
+  function openSearch() {
+    navigate({ page: "search" });
+    dom.sessionSearch.select();
+  }
+
+  function renderDestination() {
+    const chat = state.route === "chat";
+    dom.sessionbar.hidden = !chat;
+    dom.conversationScroll.hidden = !chat;
+    dom.composerDock.hidden = !chat;
+    dom.destinationPage.hidden = chat;
+    dom.destinationContent.hidden = state.settingsOpen;
+    dom.settingsPageMount.hidden = !state.settingsOpen;
+    dom.searchPanel.hidden = state.route !== "search";
+    if (chat) return;
+    if (state.settingsOpen) { renderSettings(); return; }
+    dom.destinationTitle.textContent = pageLabel(state.route);
+    dom.destinationDescription.textContent = state.route === "search" ? "Find a conversation by its title, project, or anything said in it." : "Workspaces, branches, and recent chats. Example projects in this browser demo.";
+    if (state.route === "search") { renderFilterRow(); renderSearchResults(); }
+    else if (state.route === "scheduled") renderScheduled();
+    else renderProjects();
+  }
+
+  function renderSearchResults() {
+    const query = state.query.trim().toLowerCase();
+    const matches = Object.values(sessions).flatMap((session) => {
+      if (state.filter === "active" && !["running", "awaiting"].includes(session.status)) return [];
+      if (state.filter === "review" && !(session.changes?.files?.length && !allFilesReviewed(session))) return [];
+      const project = projectById(session.project);
+      const titleMatch = session.title.toLowerCase().includes(query);
+      const projectMatch = `${project.name} ${project.path}`.toLowerCase().includes(query);
+      const message = session.messages.map(messagePlainText).find((text) => text.toLowerCase().includes(query));
+      if (query && !titleMatch && !message && !projectMatch) return [];
+      const text = message || session.messages.map(messagePlainText).find(Boolean) || "No messages yet.";
+      const index = query ? text.toLowerCase().indexOf(query) : 0;
+      const start = Math.max(0, index - 70);
+      const excerpt = `${start ? "…" : ""}${text.slice(start, start + 240)}${text.length > start + 240 ? "…" : ""}`;
+      const highlight = (text) => {
+        const index = query ? text.toLowerCase().indexOf(query) : -1;
+        return index < 0 ? esc(text) : `${esc(text.slice(0, index))}<mark>${esc(text.slice(index, index + query.length))}</mark>${esc(text.slice(index + query.length))}`;
+      };
+      return [`<button class="search-result" data-open-chat="${esc(session.id)}" type="button"><span class="result-heading">${icon("message")}<strong>${highlight(session.title)}</strong><span class="result-kind">${query ? titleMatch ? "Title match" : message ? "Message match" : "Project match" : statusInfo(session).label}</span></span><span class="result-excerpt">${highlight(excerpt)}</span><span class="result-meta">${esc(project.name)} · ${esc(session.branch)} · ${esc(session.updated || "")}</span></button>`];
+    });
+    dom.destinationResults.innerHTML = `<p class="result-count">${matches.length} chat${matches.length === 1 ? "" : "s"}${query ? ` matching “${esc(state.query.trim())}”` : " in this browser demo"}</p>${matches.join("") || '<div class="page-empty">No chats found. Try another word or clear the filters.</div>'}`;
+  }
+
+  const scheduledPreviews = [];
+
+  function renderScheduled() {
+    dom.destinationDescription.textContent = "Set tasks to run on a schedule.";
+    if (window.CodexDestinations) {
+      closeDesignDialogs(dom.destinationResults);
+      dom.destinationResults.innerHTML = window.CodexDestinations.renderScheduled(destinationsContext());
+      return;
+    }
+    dom.destinationResults.innerHTML = `<button class="btn primary" type="button" data-schedule-new>${icon("plus")}New task</button>${scheduledPreviews.length ? scheduledPreviews.map((task, index) => `<article class="schedule-card"><header><h2>${esc(task.title)}</h2><span>${task.paused ? "Paused" : "Scheduled"}</span></header><p>${esc(task.prompt)}</p><p>${esc(task.time)} · ${esc(task.frequency)} · ${esc(task.project)}</p><footer><button class="btn ghost small" data-schedule-toggle="${index}">${task.paused ? "Resume" : "Pause"}</button><button class="btn ghost small" data-schedule-edit="${index}">Edit</button><button class="btn ghost small" data-schedule-delete="${index}">Delete</button></footer></article>`).join("") : `<div class="schedule-empty">${icon("calendar")}<h2>Make time for what matters</h2><p>Schedule recurring tasks and review the results when you're ready.</p></div>`}`;
+  }
+
+  function openScheduleDesign(index) {
+    if (window.CodexDestinations) return window.CodexDestinations.openSchedule(index, destinationsContext());
+    const task = scheduledPreviews[index];
+    const dialog = document.createElement("dialog");
+    dialog.className = "design-dialog";
+    dialog.setAttribute("aria-labelledby", "scheduleDesignTitle");
+    dialog.innerHTML = `<form><h2 id="scheduleDesignTitle">${task ? "Edit task" : "New scheduled task"}</h2><label>Name<input name="title" required placeholder="Daily project review" value="${esc(task?.title || "")}"></label><label>Instructions<textarea name="prompt" required placeholder="What would you like Codex to do?">${esc(task?.prompt || "")}</textarea></label><label>Project<select name="project">${projects.map((project) => `<option ${task?.project === project.name ? "selected" : ""}>${esc(project.name)}</option>`).join("")}</select></label><label>Repeat<select name="frequency">${["Every day", "Weekdays", "Every week"].map((frequency) => `<option ${task?.frequency === frequency ? "selected" : ""}>${frequency}</option>`).join("")}</select></label><label>Time<input name="time" type="time" required value="${esc(task?.time || "09:00")}"></label><footer><button class="btn ghost" type="button" data-schedule-cancel>Cancel</button><button class="btn primary" type="submit">${task ? "Save" : "Create task"}</button></footer></form>`;
+    dialog.addEventListener("close", () => dialog.remove());
+    dialog.querySelector("[data-schedule-cancel]").onclick = () => dialog.close();
+    dialog.querySelector("form").onsubmit = (event) => {
+      event.preventDefault();
+      const fields = new FormData(event.target);
+      const preview = { title: fields.get("title"), prompt: fields.get("prompt"), project: fields.get("project"), frequency: fields.get("frequency"), time: fields.get("time"), paused: task?.paused || false };
+      if (task) scheduledPreviews[index] = preview;
+      else scheduledPreviews.push(preview);
+      dialog.close();
+      renderScheduled();
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  function renderProjects() {
+    dom.destinationResults.innerHTML = projects.map((project) => {
+      const recent = project.sessions.map((id) => sessions[id]).filter(Boolean);
+      const branches = [...new Set([project.branch, ...recent.map((session) => session.branch)])];
+      return `<section class="project-card"><header><div>${icon("folder")}<h2>${esc(project.name)}</h2></div><button class="btn primary small" data-project-chat="${esc(project.id)}">${icon("plus")}New chat</button></header><p class="project-path">${esc(project.path)}</p><div class="project-branches">${branches.map((branch) => `<span>${icon("git-branch")}${esc(branch)}</span>`).join("")}</div><h3>Recent chats <span>${recent.length}</span></h3>${recent.slice(0, 6).map((session) => `<button class="project-chat" data-open-chat="${esc(session.id)}"><span>${esc(session.title)}</span><small>${esc(session.branch)} · ${esc(statusInfo(session).label)}</small>${icon("chevron-right")}</button>`).join("") || '<p class="setting-note">No chats yet. Start one in this project.</p>'}<footer><button class="btn ghost small" data-project-search="${esc(project.id)}">${icon("search")}Find project chats</button><button class="btn ghost small" data-copy-project="${esc(project.id)}">${icon("copy")}Copy path</button></footer></section>`;
+    }).join("");
+  }
+
+  const desktopMenus = {
+    File: [
+      ["New chat", () => startWelcome(), "Ctrl N"],
+      ["Project", () => navigate({ page: "projects" }), "Ctrl O"],
+      ["Settings", () => openSettings(), "Ctrl ,"],
+    ],
+    Edit: [
+      ["Command palette", openPalette, "Ctrl K"],
+      ["Search chats", openSearch, "Ctrl F"],
+      ["Copy conversation", () => copyText((activeSession()?.messages || []).map(messagePlainText).join("\n\n"))],
+      ["Clear draft", () => { navigate(chatLocation()); dom.composerInput.value = ""; clearAttachments(true); updateSendState(); autoGrowComposer(); dom.composerInput.focus(); }],
+    ],
+    View: [
+      ["Toggle sidebar", toggleSidebar, "Ctrl B"],
+      ["Toggle details", toggleDock, "Ctrl J"],
+      ["Changes", () => openDockTab("changes")],
+      ["Plan", () => openDockTab("plan")],
+      ["Terminal", () => openDockTab("terminal")],
+      ["Context", () => openDockTab("context")],
+      ["Plugins", () => navigate({ page: "plugins" })],
+    ],
+    Help: [
+      ["Keyboard shortcuts", () => openSettings("shortcuts"), "F1"],
+      ["About this prototype", () => openSettings("about")],
+    ],
+  };
+
+  function closeWorkspaceSwitcher(focus = false) {
+    const menu = document.getElementById("workspaceSwitcherMenu");
+    if (menu.hidden) return false;
+    menu.hidden = true;
+    const trigger = document.getElementById("workspaceSwitcher");
+    trigger.setAttribute("aria-expanded", "false");
+    if (focus) trigger.focus({ preventScroll: true });
+    return true;
+  }
+
+  function closeSessionMenu(focus = false) {
+    const menu = dom.sessionbar.querySelector(".session-menu-popover:not([hidden])");
+    if (!menu) return false;
+    menu.hidden = true;
+    const trigger = menu.parentElement.querySelector("[data-session-menu]");
+    trigger?.setAttribute("aria-expanded", "false");
+    if (focus) trigger?.focus({ preventScroll: true });
+    return true;
+  }
+
+  function handleShellMenuKey(event) {
+    const switcher = document.getElementById("workspaceSwitcherMenu");
+    const sessionMenu = dom.sessionbar.querySelector(".session-menu-popover:not([hidden])");
+    const menu = !switcher.hidden ? switcher : sessionMenu;
+    if (!menu) return false;
+    const trigger = menu === switcher ? document.getElementById("workspaceSwitcher") : menu.parentElement.querySelector("[data-session-menu]");
+    if (event.target !== trigger && !menu.contains(event.target)) return false;
+    const close = menu === switcher ? closeWorkspaceSwitcher : closeSessionMenu;
+    if (event.key === "Tab") { close(); return false; }
+    if (event.key === "Escape") {
+      event.preventDefault(); close(true); return true;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return false;
+    const items = Array.from(menu.querySelectorAll("button:not(:disabled)")).filter(node => node.getClientRects().length);
+    if (!items.length) return false;
+    const index = items.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+      : index < 0 ? (event.key === "ArrowUp" ? items.length - 1 : 0)
+      : (index + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+    event.preventDefault(); items[next].focus({ preventScroll: true });
+    return true;
+  }
+
+  function closeDesktopMenu(focus = false) {
+    const trigger = dom.desktopMenus.querySelector(`[data-desktop-menu="${state.menu}"]`);
+    dom.desktopMenus.querySelectorAll('[role="menu"]').forEach((menu) => { menu.hidden = true; });
+    dom.desktopMenus.querySelectorAll("[aria-expanded]").forEach((button) => button.setAttribute("aria-expanded", "false"));
+    state.menu = null;
+    if (focus) trigger?.focus();
+  }
+
+  function openDesktopMenu(name, focus = false) {
+    closeDesktopMenu();
+    state.menu = name;
+    const trigger = dom.desktopMenus.querySelector(`[data-desktop-menu="${name}"]`);
+    trigger.setAttribute("aria-expanded", "true");
+    const menu = trigger.nextElementSibling;
+    menu.hidden = false;
+    if (focus) menu.querySelector("button").focus();
+  }
+
+  function bindNavigationEvents() {
+    dom.desktopMenus.innerHTML = Object.entries(desktopMenus).map(([name, items]) => `<div class="desktop-menu"><button data-desktop-menu="${name}" aria-haspopup="menu" aria-expanded="false">${name}</button><div class="desktop-menu-popup" role="menu" aria-label="${name}" hidden>${items.map(([label, , key], index) => `<button role="menuitem" data-menu-action="${name}:${index}"><span>${label}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`).join("")}</div></div>`).join("");
+    dom.desktopMenus.addEventListener("click", (event) => {
+      const trigger = event.target.closest("[data-desktop-menu]");
+      if (trigger) {
+        if (state.menu === trigger.dataset.desktopMenu) closeDesktopMenu();
+        else openDesktopMenu(trigger.dataset.desktopMenu, true);
+      }
+      const item = event.target.closest("[data-menu-action]");
+      if (item) {
+        const [name, index] = item.dataset.menuAction.split(":");
+        closeDesktopMenu(true);
+        desktopMenus[name][Number(index)][1]();
+      }
+    });
+    dom.desktopMenus.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeDesktopMenu(true); return; }
+      if (event.key === "Tab") { closeDesktopMenu(); return; }
+      const trigger = event.target.closest("[data-desktop-menu]");
+      if (trigger && ["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); openDesktopMenu(trigger.dataset.desktopMenu, true); return; }
+      if (["ArrowRight", "ArrowLeft"].includes(event.key)) {
+        event.preventDefault();
+        const names = Object.keys(desktopMenus);
+        const index = names.indexOf(state.menu || trigger?.dataset.desktopMenu);
+        openDesktopMenu(names[(index + (event.key === "ArrowRight" ? 1 : names.length - 1)) % names.length], true);
+        return;
+      }
+      if (!state.menu) return;
+      const items = [...dom.desktopMenus.querySelectorAll(`[aria-label="${state.menu}"] [role="menuitem"]`)];
+      const index = items.indexOf(document.activeElement);
+      if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        items[event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+      }
+    });
+    document.addEventListener("click", (event) => { if (!event.target.closest(".desktop-menus")) closeDesktopMenu(); });
+    dom.destinationResults.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (button.hasAttribute("data-schedule-new")) { openScheduleDesign(); return; }
+      if (button.hasAttribute("data-schedule-edit")) { openScheduleDesign(Number(button.dataset.scheduleEdit)); return; }
+      if (button.hasAttribute("data-schedule-toggle")) { const task = scheduledPreviews[Number(button.dataset.scheduleToggle)]; task.paused = !task.paused; renderScheduled(); return; }
+      if (button.hasAttribute("data-schedule-delete")) { scheduledPreviews.splice(Number(button.dataset.scheduleDelete), 1); renderScheduled(); return; }
+      if (button.dataset.openChat) switchSession(button.dataset.openChat);
+      else if (button.dataset.projectChat) startWelcome(button.dataset.projectChat);
+      else if (button.dataset.copyProject) copyText(projectById(button.dataset.copyProject).path, "Project path copied");
+      else if (button.dataset.projectSearch) {
+        state.query = projectById(button.dataset.projectSearch).name;
+        state.filter = "all";
+        dom.sessionSearch.value = state.query;
+        openSearch();
+      }
+    });
+    window.addEventListener("popstate", (event) => {
+      if (event.state?.nulo && state.history[event.state.index]) {
+        state.historyIndex = event.state.index;
+        navigate(state.history[state.historyIndex], { pop: true });
+      } else navigate(parseLocation(), { replace: true });
+    });
   }
 
   /* ----------------------------------------------------------------------
@@ -2672,7 +3107,7 @@
 
   function scrollToBottom(smooth = false) {
     const node = dom.conversationScroll;
-    if (!node) return;
+    if (!node || state.route !== "chat") return;
     if (smooth && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       node.scrollTo({ top: node.scrollHeight, behavior: "smooth" });
     } else {
@@ -2688,55 +3123,45 @@
     renderConversation({ animate: Boolean(options.animate) });
     renderComposerControls();
     renderDock();
+    renderDestination();
+    desktopWorkspace?.render();
   }
 
   function switchSession(id) {
-    const session = sessions[id];
-    if (!session) return;
-    closePopover();
-    closeSlashMenu();
-    closeMentionMenu();
-    clearAttachments(true);
-    state.commentDraft = null;
-    state.messageEdit = null;
-    state.welcome = false;
-    state.activeId = id;
-    state.projectForNew = session.project;
-    renderAll({ animate: true });
-    scrollToBottom(false);
+    if (sessions[id]) navigate({ page: "chat", id });
   }
 
   function startWelcome(projectId) {
-    closePopover();
-    closeSlashMenu();
-    closeMentionMenu();
-    clearAttachments(true);
-    state.commentDraft = null;
-    state.messageEdit = null;
     const project = projectById(projectId) || activeProject() || projects[0];
-    state.welcome = true;
-    state.projectForNew = project.id;
-    state.dockTab = "context";
-    dom.composerInput.value = "";
-    renderAll({ animate: true });
-    dom.conversationScroll.scrollTop = 0;
-    window.setTimeout(() => dom.composerInput.focus(), 40);
+    navigate({ page: "chat", project: project.id });
+    dom.composerInput.focus({ preventScroll: true });
   }
 
   function toggleSidebar() {
     state.sidebarOpen = !state.sidebarOpen;
     state.autoClosedSidebar = false;
+    if (window.innerWidth <= 900 && state.sidebarOpen) state.dockOpen = false;
     savePrefs();
     applyShell();
     dom.toggleSidebarBtn.classList.toggle("is-on", state.sidebarOpen);
+    if (window.innerWidth <= 900 && state.sidebarOpen) dom.newSessionBtn.focus();
   }
 
   function toggleDock() {
+    if (state.route !== "chat") {
+      navigate(chatLocation());
+      openDockTab(state.dockTab);
+      return;
+    }
     state.dockOpen = !state.dockOpen;
     state.autoClosedDock = false;
+    if (window.innerWidth <= 900 && state.dockOpen) state.sidebarOpen = false;
     savePrefs();
     applyShell();
-    if (state.dockOpen) renderDock();
+    if (state.dockOpen) {
+      renderDock();
+      if (window.innerWidth <= 1180) dom.dockHeader.querySelector("button")?.focus();
+    }
   }
 
   function syncResponsiveShell() {
@@ -2773,11 +3198,13 @@
   }
 
   function openDockTab(tab) {
+    if (state.route !== "chat") navigate(chatLocation());
     if (!state.dockOpen) {
       state.dockOpen = true;
       savePrefs();
     }
     state.dockTab = tab;
+    if (window.innerWidth <= 900) state.sidebarOpen = false;
     applyShell();
     renderDock();
   }
@@ -2785,10 +3212,11 @@
   function setTheme(theme, options = {}) {
     if (!["moss", "paper"].includes(theme)) return;
     state.theme = theme;
+    state.settingsDemo.values.extraColorMode = theme === "moss" ? "dark" : "light";
     savePrefs();
     applyShell();
     if (state.settingsOpen) renderSettings();
-    if (!options.silent) toast(theme === "moss" ? "Moss theme" : "Paper theme", "info", theme === "moss" ? "moon" : "sun");
+    if (!options.silent) toast(theme === "moss" ? "Moss theme" : "Neutral theme", "info", theme === "moss" ? "moon" : "sun");
   }
 
   function setModel(spec, options = {}) {
@@ -2886,12 +3314,18 @@
   function refreshSession(session, options = {}) {
     renderTitlebar();
     renderSidebar();
-    if (!state.welcome && state.activeId === session.id) {
+    if (state.route === "search") renderSearchResults();
+    if (state.route === "projects") renderProjects();
+    if (state.route === "chat" && !state.welcome && state.activeId === session.id) {
+      const node = dom.conversationScroll;
+      const top = node.scrollTop;
+      const following = node.scrollHeight - node.clientHeight - top < 80;
       renderSessionbar();
       renderConversation();
       renderComposerControls();
       renderDock();
-      if (options.scroll) scrollToBottom(true);
+      if (options.scroll && following) scrollToBottom(false);
+      else node.scrollTop = top;
     }
   }
 
@@ -3067,7 +3501,7 @@ retrying…`.trim();
       state.compacting = false;
       renderDock();
       renderComposerControls();
-      if (state.activeId === session.id && !state.welcome) renderConversation();
+      if (state.route === "chat" && state.activeId === session.id && !state.welcome) renderConversation();
       toast(`Session compacted · ${formatTokens(Math.max(0, before - after))} tokens freed`, "info", "compress");
     }, 950);
   }
@@ -3302,6 +3736,7 @@ retrying…`.trim();
     session.updated = "now";
     renderSessionbar();
     renderConversation();
+    renderComposerControls();
     renderDock();
     scrollToBottom(true);
     simulateReply(session, text);
@@ -3336,6 +3771,7 @@ retrying…`.trim();
     session.updated = "now";
     renderSessionbar();
     renderConversation();
+    renderComposerControls();
     renderDock();
     scrollToBottom(true);
     simulateReply(session, prompt);
@@ -3514,14 +3950,8 @@ retrying…`.trim();
     };
     sessions[id] = session;
     project.sessions.unshift(id);
-    state.welcome = false;
-    state.activeId = id;
-    state.projectForNew = project.id;
-    state.dockTab = "plan";
-    state.filter = "all";
-    state.query = "";
-    dom.sessionSearch.value = "";
-    renderAll();
+    desktopWorkspace?.adoptSession(id);
+    navigate({ page: "chat", id });
     scrollToBottom(false);
     simulateNewSession(session, prompt);
   }
@@ -3622,7 +4052,7 @@ retrying…`.trim();
           "The change set lives in the right dock: file list, unified diff, and a review state. Nothing is auto-applied by this prototype; the host owns the approval gate.";
       } else if (lower.includes("theme")) {
         text =
-          "Moss is the default; Paper is the light counterpart. Both share the same tokens, so the diff, terminal, and settings surfaces switch together.";
+          "Neutral is the default; Moss is the dark counterpart. Both share the same tokens, so the diff, terminal, and settings surfaces switch together.";
       }
       session.messages.push({
         role: "assistant",
@@ -4067,6 +4497,51 @@ retrying…`.trim();
      Event wiring
      ---------------------------------------------------------------------- */
 
+  function openProjectDesign() {
+    const dialog = document.createElement("dialog");
+    dialog.className = "design-dialog";
+    dialog.setAttribute("aria-label", "Add project");
+    dialog.innerHTML = `<form><h2>Add project</h2><label>Project name<input name="name" required placeholder="My project"></label><label>Folder<input name="path" required placeholder="C:\\Projects\\my-project"></label><footer><button class="btn ghost" type="button">Cancel</button><button class="btn primary" type="submit">Add project</button></footer></form>`;
+    dialog.querySelector("button[type=button]").onclick = () => dialog.close();
+    dialog.addEventListener("close", () => dialog.remove());
+    dialog.querySelector("form").onsubmit = (event) => {
+      event.preventDefault();
+      const fields = new FormData(event.target);
+      projects.push({ id: `project-${Date.now()}`, name: fields.get("name"), path: fields.get("path"), branch: "main", sessions: [] });
+      dialog.close(); renderSidebar();
+      if (state.route === "projects") renderProjects();
+    };
+    document.body.append(dialog); dialog.showModal();
+  }
+
+  function isBackgroundShortcut(event) {
+    return ((event.ctrlKey || event.metaKey) && ["k", "n", "b", "j", "f", "o", ",", "/"].includes(event.key.toLowerCase()))
+      || (event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) || event.key === "F1";
+  }
+
+  function bindDesignModuleEvents() {
+    for (const type of ["click", "input", "change", "keydown"]) {
+      document.addEventListener(type, (event) => {
+        if (type === "click" && event.target instanceof Element) {
+          if (!event.target.closest("#workspaceSwitcher, #workspaceSwitcherMenu")) closeWorkspaceSwitcher();
+          if (!event.target.closest(".session-menu-wrap")) closeSessionMenu();
+        }
+        if (type === "keydown") {
+          const nativeDialog = document.querySelector("dialog[open]");
+          const modal = nativeDialog || (state.dialogMode ? dom.dialogOverlay : state.rewindSessionId ? dom.rewindOverlay : state.paletteOpen ? dom.paletteOverlay : null);
+          if (modal && isBackgroundShortcut(event) && !(modal === dom.paletteOverlay && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k")) event.preventDefault();
+          if (modal && !nativeDialog && event.key === "Tab") {
+            trapFocus(event, modal);
+            if (event.defaultPrevented) event.stopPropagation();
+          }
+        }
+        const handled = (state.settingsOpen && (window.CodexSettingsExtra?.handle(event, settingsContext()) || window.CodexSettingsCore?.handle(event, settingsContext())))
+          || ((state.route === "scheduled" || state.route === "plugins" || (state.settingsOpen && state.settingsSection === "plugins")) && window.CodexDestinations?.handle(event, destinationsContext()));
+        if (handled) event.stopPropagation();
+      }, true);
+    }
+  }
+
   function bindEvents() {
     dom.toggleSidebarBtn.addEventListener("click", toggleSidebar);
     dom.toggleDockBtn.addEventListener("click", toggleDock);
@@ -4074,13 +4549,14 @@ retrying…`.trim();
     dom.newSessionBtn.addEventListener("click", () => startWelcome());
     dom.sessionSearch.addEventListener("input", () => {
       state.query = dom.sessionSearch.value;
-      renderSidebar();
+      renderSearchResults();
     });
     dom.filterRow.addEventListener("click", (event) => {
       const button = event.target.closest("[data-filter]");
       if (!button) return;
       state.filter = button.dataset.filter;
-      renderSidebar();
+      renderFilterRow();
+      renderSearchResults();
     });
     dom.projectList.addEventListener("click", (event) => {
       const sessionButton = event.target.closest("[data-session]");
@@ -4101,7 +4577,44 @@ retrying…`.trim();
         renderSidebar();
       }
     });
-    dom.capabilitiesBtn.addEventListener("click", () => openSettings("capabilities"));
+    dom.capabilitiesBtn.addEventListener("click", () => navigate({ page: "plugins" }));
+    dom.searchNavBtn.addEventListener("click", openSearch);
+    dom.projectNavBtn.addEventListener("click", () => navigate({ page: "projects" }));
+    dom.backBtn.addEventListener("click", () => window.history.back());
+    dom.forwardBtn.addEventListener("click", () => window.history.forward());
+    dom.searchClearBtn.addEventListener("click", () => {
+      state.query = "";
+      dom.sessionSearch.value = "";
+      renderSearchResults();
+      dom.sessionSearch.focus();
+    });
+    dom.drawerScrim.addEventListener("click", () => {
+      if (window.innerWidth <= 900) state.sidebarOpen = false;
+      if (window.innerWidth <= 1180) state.dockOpen = false;
+      applyShell();
+      dom.toggleSidebarBtn.focus();
+    });
+    bindNavigationEvents();
+    document.getElementById("scheduledNavBtn").addEventListener("click", () => navigate({ page: "scheduled" }));
+    document.getElementById("sidebarSearchBtn").addEventListener("click", openSearch);
+    document.getElementById("workspaceSwitcher").addEventListener("click", (event) => {
+      const menu = document.getElementById("workspaceSwitcherMenu");
+      menu.hidden = !menu.hidden;
+      event.currentTarget.setAttribute("aria-expanded", String(!menu.hidden));
+    });
+    document.getElementById("workspaceSwitcherMenu").addEventListener("click", (event) => {
+      closeWorkspaceSwitcher();
+      if (event.target.closest("[data-open-settings]")) openSettings();
+      else if (event.target.closest("[data-workspace-home]")) startWelcome();
+    });
+    document.getElementById("sidebarProjects").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-sidebar-project]");
+      if (button) startWelcome(button.dataset.sidebarProject);
+    });
+    document.getElementById("arrangeProjectsBtn").addEventListener("click", () => {
+      projects.reverse(); renderSidebar();
+    });
+    document.getElementById("addProjectBtn").addEventListener("click", () => openProjectDesign());
     dom.sidebarSettingsBtn.addEventListener("click", () => openSettings("general"));
 
     dom.sessionbar.addEventListener("click", (event) => {
@@ -4332,6 +4845,10 @@ retrying…`.trim();
 
   function bindDocumentAndPanelEvents() {
     dom.conversation.addEventListener("click", (event) => {
+      if (event.target.closest("[data-preview-setup]")) {
+        toast("Windows setup preview only. No installation or system configuration was started.", "info", "computer");
+        return;
+      }
       const codeCopy = event.target.closest("[data-copy-code]");
       if (codeCopy) {
         const snippet = codeSnippets.get(codeCopy.dataset.copyCode);
@@ -4692,6 +5209,7 @@ retrying…`.trim();
         runPaletteItem(state.paletteIndex);
       } else if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         closePalette();
       }
     });
@@ -4757,34 +5275,102 @@ retrying…`.trim();
         if (selected) selected.focus({ preventScroll: true });
       }
     });
+    dom.settingsNav.addEventListener("input", (event) => {
+      if (event.target.matches("[data-settings-search]")) renderSettingsNav();
+    });
+    dom.settingsNav.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && event.target.matches("[data-settings-search]") && event.target.value) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.target.value = "";
+        renderSettingsNav();
+      }
+    });
     dom.settingsNav.addEventListener("click", (event) => {
+      if (event.target.closest("[data-settings-back]")) { closeSettings(); return; }
+      if (event.target.closest("[data-settings-clear]")) {
+        const search = dom.settingsNav.querySelector("[data-settings-search]");
+        search.value = "";
+        renderSettingsNav();
+        search.focus();
+        return;
+      }
       const item = event.target.closest("[data-settings-section]");
       if (!item) return;
-      state.settingsSection = item.dataset.settingsSection;
-      renderSettings();
+      const section = item.dataset.settingsSection;
+      navigate({ page: "settings", section });
       dom.settingsContent.scrollTop = 0;
+      dom.settingsNav.querySelector(`[data-settings-section="${section}"]`)?.focus({ preventScroll: true });
+    });
+    dom.settingsContent.addEventListener("input", (event) => {
+      const target = event.target;
+      if (target.dataset.settingsDemo && (target.matches("textarea") || target.type === "text")) {
+        state.settingsDemo.values[target.dataset.settingsDemo] = target.value;
+      }
     });
     dom.settingsContent.addEventListener("click", (event) => {
+      const section = event.target.closest("[data-settings-section]");
+      if (section) {
+        navigate({ page: "settings", section: section.dataset.settingsSection });
+        dom.settingsContent.scrollTop = 0;
+        dom.settingsContent.querySelector("h3")?.focus({ preventScroll: true });
+        return;
+      }
+      const pet = event.target.closest("[data-settings-pet]");
+      if (pet) {
+        state.settingsDemo.values.pet = pet.dataset.settingsPet;
+        renderSettings();
+        dom.settingsContent.querySelector(`[data-settings-pet="${pet.dataset.settingsPet}"]`)?.focus({ preventScroll: true });
+        return;
+      }
       const theme = event.target.closest("[data-theme-option]");
       if (theme) {
         setTheme(theme.dataset.themeOption);
+        dom.settingsContent.querySelector(`[data-theme-option="${theme.dataset.themeOption}"]`)?.focus({ preventScroll: true });
         return;
       }
       const model = event.target.closest("[data-set-model]");
       if (model) {
         setModel(model.dataset.setModel);
+        dom.settingsContent.querySelector(`[data-set-model="${CSS.escape(model.dataset.setModel)}"]`)?.focus({ preventScroll: true });
         return;
       }
       const action = event.target.closest("[data-setting-action]");
-      if (action) {
-        if (action.dataset.settingAction === "copy-models-path") copyText("~/.nulo/agent/models.json", "models.json path copied");
-        else if (action.dataset.settingAction === "copy-version") copyText(`nulo ${DATA.meta.version}`, "Version copied");
-        else if (action.dataset.settingAction === "open-design") toast("Design folder · ui/design/desktop", "info", "external");
-      }
+      if (!action) return;
+      const id = action.dataset.settingAction;
+      if (id === "copy-models-path") { copyText("~/.nulo/agent/models.json", "models.json path copied"); return; }
+      if (id === "copy-version") { copyText(`nulo ${DATA.meta.version}`, "Version copied"); return; }
+      if (id === "open-design") { toast("Design folder · ui/design/desktop", "info", "external"); return; }
+      const demo = state.settingsDemo;
+      let message;
+      if (id === "sample-notification") message = "Sample notification · Your task is ready to review.";
+      else if (id === "sample-voice") message = `${demo.values.voice} selected. No audio is recorded or played in this preview.`;
+      else if (id === "restore-chat") {
+        const chat = demo.archivedChats.find((item) => item.id === action.dataset.archiveId);
+        if (!chat) return;
+        demo.archivedChats = demo.archivedChats.filter((item) => item.id !== chat.id);
+        message = `“${chat.title}” restored in this sample list.`;
+      } else if (id === "clear-cache") { demo.cacheCleared = true; message = "Sample cache cleared. Chat history and preferences are kept."; }
+      else if (id === "computer-setup") { if (!demo.values.computerUse) return; demo.computerSetup = true; message = "Sample display setup is ready. No desktop access is requested."; }
+      else if (id === "browser-connect") { demo.browserConnected = !demo.browserConnected; message = demo.browserConnected ? "Sample connection shown. No browser or service was contacted." : "Connection preview reset."; }
+      else if (id === "add-environment") { demo.environmentAdded = true; message = "Sample project added. No folder was opened."; }
+      else if (id === "remove-environment") { demo.environmentAdded = false; message = "Sample project removed."; }
+      else if (id === "refresh-worktrees") message = "Sample list refreshed. No files were read.";
+      else if (id === "sample-worktree") { demo.worktreeAdded = true; message = "Sample worktree shown. No worktree was created."; }
+      else if (id === "remove-worktree") { demo.worktreeAdded = false; message = "Sample worktree removed. No files were deleted."; }
+      else return;
+      demo.messages[dom.settingsContent.dataset.settingsPage] = message;
+      renderSettings();
+      const next = dom.settingsContent.querySelector(`[data-setting-action="${id}"]:not([disabled])`) || dom.settingsContent.querySelector("h3");
+      next?.focus({ preventScroll: true });
     });
     dom.settingsContent.addEventListener("change", (event) => {
       const target = event.target;
-      if (target.id === "settingsDefaultModel") setModel(target.value);
+      if (target.dataset.settingsDemo) {
+        state.settingsDemo.values[target.dataset.settingsDemo] = target.type === "checkbox" ? target.checked : target.value;
+        if (target.dataset.settingsDemo === "computerUse" && !target.checked) state.settingsDemo.computerSetup = false;
+        if (target.type === "checkbox" || target.matches("select")) renderSettings();
+      } else if (target.id === "settingsDefaultModel") setModel(target.value);
       else if (target.id === "settingsThinking") setThinking(target.value);
       else if (target.id === "settingsPermission") setApproval(target.value);
       else if (target.id === "settingsDensity") {
@@ -4802,21 +5388,19 @@ retrying…`.trim();
         renderConversation();
         toast(`${pref} ${target.checked ? "on" : "off"}`, "info", "settings");
       } else if (target.dataset.cap) {
-        toast(`${target.dataset.cap.split(":")[1]} · visual toggle only`, "info", "plug");
+        state.capabilities.set(target.dataset.cap, target.checked);
+        renderSettings();
+        dom.settingsContent.querySelector(`[data-cap="${target.dataset.cap}"]`)?.focus({ preventScroll: true });
+        toast(`${target.dataset.cap.split(":")[1]} · demo ${target.checked ? "enabled" : "disabled"}; no runtime connected`, "info", "plug");
       }
+      if (target.id && !target.isConnected) document.getElementById(target.id)?.focus({ preventScroll: true });
     });
 
     document.addEventListener("click", (event) => {
       if (state.popover && !event.target.closest(".popover-anchor")) closePopover();
       if (state.slashOpen && !event.target.closest(".composer")) closeSlashMenu();
       if (state.mentionOpen && !event.target.closest(".composer")) closeMentionMenu();
-      if (!event.target.closest(".session-menu-wrap")) {
-        document.querySelectorAll(".session-menu-popover").forEach((menu) => {
-          menu.hidden = true;
-          const trigger = menu.parentElement.querySelector("[data-session-menu]");
-          if (trigger) trigger.setAttribute("aria-expanded", "false");
-        });
-      }
+      if (!event.target.closest(".session-menu-wrap")) closeSessionMenu();
     });
   }
 
@@ -4834,7 +5418,10 @@ retrying…`.trim();
     if (!focusables.length) return;
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
+    if (!container.contains(document.activeElement)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
       last.focus();
     } else if (!event.shiftKey && document.activeElement === last) {
@@ -4845,16 +5432,31 @@ retrying…`.trim();
 
   function bindGlobalEvents() {
     dom.paletteOverlay.addEventListener("keydown", (event) => trapFocus(event, dom.paletteOverlay));
-    dom.settingsOverlay.addEventListener("keydown", (event) => trapFocus(event, dom.settingsOverlay));
     dom.dialogOverlay.addEventListener("keydown", (event) => trapFocus(event, dom.dialogOverlay));
     dom.rewindOverlay.addEventListener("keydown", (event) => trapFocus(event, dom.rewindOverlay));
 
     document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (handleShellMenuKey(event)) return;
+      const modal = state.dialogMode ? dom.dialogOverlay : state.rewindSessionId ? dom.rewindOverlay : state.paletteOpen ? dom.paletteOverlay : null;
+      if (modal) {
+        if (event.key === "Escape" || (modal === dom.paletteOverlay && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k")) {
+          event.preventDefault();
+          if (modal === dom.dialogOverlay) closeSessionDialog();
+          else if (modal === dom.rewindOverlay) closeRewind();
+          else closePalette();
+        }
+        return;
+      }
       const target = event.target;
       const typing =
         target instanceof Element &&
         (target.matches("input, textarea, select") || target.isContentEditable);
       const modifier = event.ctrlKey || event.metaKey;
+      if (event.key === "Tab" && !state.paletteOpen && !state.dialogMode && !state.rewindSessionId) {
+        if (window.innerWidth <= 900 && state.sidebarOpen) trapFocus(event, dom.sidebar);
+        else if (window.innerWidth <= 1180 && state.dockOpen && state.route === "chat") trapFocus(event, dom.dock);
+      }
 
       if (modifier && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -4879,10 +5481,7 @@ retrying…`.trim();
       }
       if (modifier && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        state.sidebarOpen = true;
-        applyShell();
-        dom.sessionSearch.focus();
-        dom.sessionSearch.select();
+        openSearch();
         return;
       }
       if (modifier && event.key === ",") {
@@ -4896,9 +5495,16 @@ retrying…`.trim();
         openSettings("shortcuts");
         return;
       }
-      if (event.altKey && !typing && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      if (modifier && event.key.toLowerCase() === "o") {
         event.preventDefault();
-        stepReviewFile(event.key === "ArrowLeft" ? -1 : 1);
+        navigate({ page: "projects" });
+        return;
+      }
+      if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        event.preventDefault();
+        if (event.shiftKey && state.route === "chat") stepReviewFile(event.key === "ArrowLeft" ? -1 : 1);
+        else if (event.key === "ArrowLeft" && state.historyIndex > 0) window.history.back();
+        else if (event.key === "ArrowRight" && state.historyIndex < state.history.length - 1) window.history.forward();
         return;
       }
       if (event.key === "F1") {
@@ -4907,18 +5513,8 @@ retrying…`.trim();
         return;
       }
       if (event.key === "Escape") {
-        if (state.rewindSessionId) {
-          closeRewind();
-          return;
-        }
-        if (state.dialogMode) {
-          closeSessionDialog();
-          return;
-        }
-        if (state.paletteOpen) {
-          closePalette();
-          return;
-        }
+        if (state.menu) { event.preventDefault(); closeDesktopMenu(true); return; }
+        if (closeWorkspaceSwitcher(true) || closeSessionMenu(true) || desktopWorkspace?.dismissOptions()) { event.preventDefault(); return; }
         if (state.settingsOpen) {
           closeSettings();
           return;
@@ -4931,15 +5527,17 @@ retrying…`.trim();
           closeSlashMenu();
           return;
         }
+        if (window.innerWidth <= 900 && state.sidebarOpen) { state.sidebarOpen = false; applyShell(); dom.toggleSidebarBtn.focus(); return; }
+        if (window.innerWidth <= 1180 && state.dockOpen && state.route === "chat") { state.dockOpen = false; applyShell(); dom.toggleDockBtn.focus(); return; }
         const session = activeSession();
-        if (session && session.status === "running") {
+        if (state.route === "chat" && session && session.status === "running") {
           stopActiveSession();
           return;
         }
         if (document.activeElement === dom.composerInput) dom.composerInput.blur();
         return;
       }
-      if (event.key === "/" && !typing && !modifier) {
+      if (event.key === "/" && !typing && !modifier && state.route === "chat") {
         event.preventDefault();
         dom.composerInput.focus();
         dom.composerInput.value = "/";
@@ -5015,12 +5613,30 @@ retrying…`.trim();
     }
     state.lastViewportWidth = window.innerWidth;
     applyShell();
+    bindDesignModuleEvents();
     bindEvents();
     bindDocumentAndPanelEvents();
     bindGlobalEvents();
     bindResizer();
-    renderAll();
-    window.requestAnimationFrame(() => scrollToBottom(false));
+    desktopWorkspace = window.createDesktopWorkspace({
+      main: document.getElementById("main"), composerDock: dom.composerDock, composer: dom.composer, input: dom.composerInput,
+      icon, esc, key: () => state.welcome ? viewKey() : `session:${state.activeId}`, welcome: () => state.welcome, isChat: () => state.route === "chat",
+      modelLabel: () => `${modelLabel(currentModelSpec())} ${currentThinking()}`,
+      permissionLabel: () => currentApproval() === "manual" ? "Ask for approval" : PERMISSIONS[currentApproval()].label,
+      environment: () => dom.envChip.click(), model: () => dom.modelChip.click(), permission: () => dom.approvalChip.click(),
+      project: () => navigate({ page: "projects" }),
+    });
+    document.getElementById("toggleBrowserBtn").addEventListener("click", () => {
+      if (state.route !== "chat") navigate(chatLocation());
+      desktopWorkspace.toggle();
+    });
+    const settings = dom.settingsOverlay.querySelector(".settings-modal");
+    settings.removeAttribute("role");
+    settings.removeAttribute("aria-modal");
+    dom.settingsPageMount.append(settings);
+    document.getElementById("settingsFootNote").textContent = "Demo preferences save in this browser. Session and capability fixtures reset on reload.";
+    const initial = parseLocation();
+    navigate(initial, { replace: true });
   }
 
   if (document.readyState === "loading") {

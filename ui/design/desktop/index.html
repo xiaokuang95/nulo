@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<meta name="description" content="nulo desktop — an interactive design prototype for the nulo coding agent.">
-<title>nulo — desktop shell</title>
+<meta name="description" content="Codex App desktop — interactive UI design prototype. All content is local design fixture data.">
+<title>Codex — desktop UI design</title>
 <script>
   try {
     var p = JSON.parse(localStorage.getItem("nulo.desktop.prototype.v1") || "{}");
     var r = document.documentElement;
-    r.dataset.theme = p.theme === "paper" ? "paper" : "moss";
+    r.dataset.theme = p.theme === "moss" ? "moss" : "paper";
     if (p.density) r.dataset.density = p.density;
     if (p.motion) r.dataset.motion = p.motion;
     if (typeof p.timestamps === "boolean") r.dataset.timestamps = p.timestamps ? "on" : "off";
@@ -19,6 +19,11 @@
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23b7e08b'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-family='monospace' font-size='21' font-weight='700' fill='%23070a08'%3En%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="codex.css">
+<link rel="stylesheet" href="codex-settings.css">
+<link rel="stylesheet" href="settings-core.css">
+<link rel="stylesheet" href="settings-extra.css">
+<link rel="stylesheet" href="destinations.css">
 </head>
 <body>
 
@@ -73,57 +78,60 @@
   <symbol id="i-package" viewBox="0 0 24 24"><path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></symbol>
   <symbol id="i-corner" viewBox="0 0 24 24"><path d="M15 10l5 5-5 5M4 4v7a4 4 0 0 0 4 4h12"/></symbol>
   <symbol id="i-compress" viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
   <symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+  <symbol id="i-computer" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="1.5"/><path d="M4 16 2 20h20l-2-4M9 20h6"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 12V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-7a1.5 1.5 0 0 1 3 0v8-5a1.5 1.5 0 0 1 3 0v8c0 5-3 7-7 7-3 0-5-2-7-5l-3-4a1.5 1.5 0 0 1 2-2l3 3"/></symbol>
+  <symbol id="i-terminal-square" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 9 3 3-3 3m5 0h3"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-6 6M10 19H5v-5m0 5 6-6"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4m8-4v4M4 11h16m-11 5 2 2 4-4"/></symbol>
 </svg>
 
 <div class="app" id="app" data-theme="moss" data-density="comfortable">
   <header class="titlebar">
-    <div class="titlebar-brand" title="nulo desktop">
-      <span class="logo-mark" aria-hidden="true">n</span>
-      <span class="brand-name">nulo</span>
-    </div>
-
-    <div class="titlebar-path" title="nulo / main">
-      <span class="titlebar-project">nulo</span>
-      <span class="titlebar-sep" aria-hidden="true">/</span>
-      <span class="titlebar-branch">main</span>
-    </div>
-
-    <div class="titlebar-actions">
-      <button class="icon-btn" id="toggleSidebarBtn" aria-label="Toggle sidebar" title="Toggle sidebar · Ctrl B">
-        <svg class="icon" aria-hidden="true"><use href="#i-panel-left"/></svg>
-      </button>
-      <button class="icon-btn is-on" id="toggleDockBtn" aria-label="Toggle right panel" title="Toggle right panel · Ctrl J">
-        <svg class="icon" aria-hidden="true"><use href="#i-panel-right"/></svg>
-      </button>
-    </div>
+    <button class="icon-btn" id="toggleSidebarBtn" aria-label="Toggle sidebar" title="Toggle sidebar · Ctrl B"><svg class="icon" aria-hidden="true"><use href="#i-panel-left"/></svg></button>
+    <button class="icon-btn" id="backBtn" aria-label="Go back" title="Back · Alt Left" disabled><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
+    <button class="icon-btn" id="forwardBtn" aria-label="Go forward" title="Forward · Alt Right" disabled><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+    <nav class="desktop-menus" id="desktopMenus" aria-label="Application menu"></nav>
+    <span class="titlebar-caption" id="titlebarCaption">Codex</span>
+    <button class="icon-btn" id="toggleBrowserBtn" aria-label="Toggle browser" title="Toggle browser"><svg class="icon" aria-hidden="true"><use href="#i-panel-right"/></svg></button>
+    <button class="icon-btn" id="toggleDockBtn" aria-label="Toggle right panel" title="Toggle right panel · Ctrl J"><svg class="icon" aria-hidden="true"><use href="#i-diff"/></svg></button>
+    <div class="window-controls" aria-hidden="true"><span>−</span><span>□</span><span>×</span></div>
   </header>
 
   <div class="workbench" id="workbench">
-    <aside class="sidebar" id="sidebar" aria-label="Sessions">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
       <div class="sidebar-top">
-        <button class="new-session-btn" id="newSessionBtn">
-          <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
-          <span>New session</span>
+        <div class="workspace-brand"><button type="button" id="workspaceSwitcher" aria-haspopup="menu" aria-expanded="false">Codex <svg class="icon"><use href="#i-chevron-down"/></svg></button><button class="icon-btn" id="sidebarSearchBtn" aria-label="Search chats"><svg class="icon"><use href="#i-search"/></svg></button><div class="workspace-switcher-menu" id="workspaceSwitcherMenu" hidden><button type="button" data-workspace-home>Codex <svg class="icon"><use href="#i-check"/></svg></button><button type="button" data-open-settings>Settings <kbd>Ctrl ,</kbd></button></div></div>
+        <button class="sidebar-nav-btn new-session-btn" id="newSessionBtn" aria-label="New chat">
+          <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
+          <span>New chat</span>
+          <kbd>⌘N</kbd>
         </button>
-
-        <label class="sidebar-search" for="sessionSearch">
+        <button class="sidebar-nav-btn" id="searchNavBtn">
           <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-          <input id="sessionSearch" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
-        </label>
-
-        <div class="filter-row" id="filterRow" role="tablist" aria-label="Filter sessions"></div>
+          <span>Search</span>
+          <kbd>⌘F</kbd>
+        </button>
+        <button class="sidebar-nav-btn" id="scheduledNavBtn"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><span>Scheduled</span></button>
+        <button class="sidebar-nav-btn" id="capabilitiesBtn">
+          <svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg>
+          <span>Plugins</span>
+        </button>
+        <div class="sidebar-project-heading"><button id="projectNavBtn" type="button">Projects</button><button class="icon-btn" id="arrangeProjectsBtn" title="Arrange projects" aria-label="Arrange projects"><svg class="icon"><use href="#i-settings"/></svg></button><button class="icon-btn" id="addProjectBtn" title="Add project" aria-label="Add project"><svg class="icon"><use href="#i-plus"/></svg></button></div>
+        <div id="sidebarProjects" class="sidebar-projects"></div>
+        <div class="sidebar-heading">
+          <span>Recents</span>
+          <span id="chatCount"></span>
+        </div>
       </div>
 
       <div class="sidebar-scroll" id="projectList"></div>
 
       <div class="sidebar-footer">
-        <button class="sidebar-link" id="capabilitiesBtn">
-          <svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg>
-          <span>Capabilities</span>
-        </button>
         <button class="sidebar-link" id="sidebarSettingsBtn">
           <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>
           <span>Settings</span>
@@ -132,6 +140,17 @@
     </aside>
 
     <main class="main" id="main">
+      <section class="destination-page" id="destinationPage" hidden aria-label="App destination">
+        <div class="destination-content" id="destinationContent">
+          <header class="page-heading"><h1 id="destinationTitle" tabindex="-1">Search</h1><p id="destinationDescription"></p></header>
+          <div class="search-panel" id="searchPanel" hidden>
+            <label class="destination-search" for="sessionSearch"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="sessionSearch" type="search" placeholder="Search chat titles and messages" autocomplete="off" spellcheck="false"><button class="icon-btn" id="searchClearBtn" type="button" aria-label="Clear search">×</button></label>
+            <div class="filter-row" id="filterRow" role="tablist" aria-label="Filter sessions"></div>
+          </div>
+          <div id="destinationResults" aria-live="polite"></div>
+        </div>
+        <div id="settingsPageMount" hidden></div>
+      </section>
       <header class="sessionbar" id="sessionbar"></header>
 
       <div class="conversation-scroll" id="conversationScroll">
@@ -145,13 +164,13 @@
             <div class="slash-menu mention-menu" id="mentionMenu" hidden></div>
             <div class="attachment-tray" id="attachmentTray" hidden></div>
 
-            <textarea id="composerInput" rows="1" placeholder="Ask nulo to build, debug, or explain…" aria-label="Message nulo"></textarea>
+            <textarea id="composerInput" rows="1" placeholder="Ask for follow-up changes" aria-label="Message nulo"></textarea>
             <input id="fileInput" type="file" multiple hidden>
 
             <div class="composer-toolbar">
               <div class="toolbar-left">
                 <button class="icon-btn soft" id="attachBtn" aria-label="Attach files" title="Attach files">
-                  <svg class="icon" aria-hidden="true"><use href="#i-paperclip"/></svg>
+                  <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
                 </button>
 
                 <div class="popover-anchor">
@@ -295,6 +314,8 @@
   </section>
 </div>
 
+<button class="drawer-scrim" id="drawerScrim" aria-label="Close navigation and details" hidden></button>
+
 <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
 
 <noscript>
@@ -302,6 +323,11 @@
 </noscript>
 
 <script src="data.js"></script>
+<script src="workspace.js"></script>
+<script src="shortcuts-data.js"></script>
+<script src="settings-core.js"></script>
+<script src="settings-extra.js"></script>
+<script src="destinations.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,135 @@
+/* Appearance/Mini/Browser public-reference design. Shell padding is owned by codex-settings.css. */
+#settingsPageMount .settings-extra-section { width: 100%; max-width: 768px; margin: 0 auto; padding: 0; }
+#settingsPageMount .settings-extra-section .settings-section-head { margin: 0 0 44px; }
+#settingsPageMount .extra-group-title { display: flex; align-items: center; justify-content: space-between; min-height: 20px; margin: 60px 0 14px; font-size: 13px; font-weight: 600; line-height: 20px; }
+#settingsPageMount .settings-section-head + .extra-group-title { margin-top: 0; }
+#settingsPageMount .extra-group { overflow: visible; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; }
+#settingsPageMount .extra-row { position: relative; display: flex; align-items: center; flex-wrap: nowrap; gap: 16px; min-height: 69px; padding: 14px 0; border: 0; border-top: 1px solid var(--line); }
+#settingsPageMount .extra-group > .extra-row:first-child { border-top: 0; }
+#settingsPageMount .extra-row .setting-copy { flex: 1 1 auto; min-width: 0; gap: 4px; }
+#settingsPageMount .extra-row .setting-label { font-size: 13px; line-height: 18px; font-weight: 500; }
+#settingsPageMount .extra-row .setting-desc { font-size: 13px; line-height: 18px; }
+#settingsPageMount .extra-row .setting-control { display: flex; align-items: center; justify-content: flex-end; flex: 0 0 auto; gap: 8px; width: auto; max-width: 48%; margin-left: auto; }
+#settingsPageMount .extra-appearance .extra-row { min-height: 61px; padding: 10px 0; }
+#settingsPageMount .extra-appearance .extra-color-mode-row { min-height: 76px; padding: 8px 0; }
+#settingsPageMount .extra-button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; gap: 6px; min-height: 28px; padding: 4px 10px; border: 0; border-radius: 11px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; line-height: 20px; white-space: nowrap; cursor: pointer; }
+#settingsPageMount .extra-button:hover:not(:disabled) { background: var(--hover); }
+#settingsPageMount .extra-button:disabled { opacity: .43; cursor: default; }
+#settingsPageMount .extra-icon-button { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 5px; border: 0; border-radius: 7px; color: var(--text-4); background: transparent; cursor: pointer; }
+#settingsPageMount .extra-icon-button:hover { background: var(--hover); }
+#settingsPageMount .extra-icon-button .icon { width: 14px; height: 14px; }
+#settingsPageMount .extra-color-modes { display: flex; gap: 16px; }
+#settingsPageMount .extra-color-modes button { display: grid; place-items: center; flex: none; width: 80px; height: 60px; padding: 2px; overflow: hidden; border: 2px solid #e1e2e4; border-radius: 11px; background: #f2f2f2; cursor: pointer; }
+#settingsPageMount .extra-color-modes button[aria-pressed=true] { border-color: #2869df; }
+#settingsPageMount .extra-color-modes button:last-child { background: #232323; border-color: #232323; }
+#settingsPageMount .extra-color-modes button:last-child[aria-pressed=true] { border-color: #2869df; }
+#settingsPageMount .extra-color-modes img { display: block; width: 72px; height: 52px; border-radius: 6px; }
+#settingsPageMount .extra-pill { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 84px; height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 20px; background: var(--panel); color: var(--text); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+#settingsPageMount .extra-pill .icon { width: 12px; height: 12px; margin-left: auto; color: var(--text-4); }
+#settingsPageMount .extra-pill[aria-expanded=true] { background: var(--surface-2); }
+#settingsPageMount .extra-aa { display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin-left: -6px; border: 1px solid #e2e2e2; border-radius: 50%; color: #5697ff; font-size: 12px; }
+#settingsPageMount .extra-aa.muted { color: var(--text-4); }
+#settingsPageMount .extra-theme-menu > .extra-pill { width: 176px; }
+#settingsPageMount .extra-menu-anchor { position: relative; }
+#settingsPageMount .extra-menu { position: absolute; z-index: 110; right: 0; top: calc(100% + 4px); width: 242px; max-height: 350px; padding: 4px; overflow-y: auto; border: 1px solid #e3e3e4; border-radius: 17px; background: var(--panel); box-shadow: 0 6px 12px #0000000c; }
+#settingsPageMount .extra-menu[hidden] { display: none; }
+#settingsPageMount .extra-menu > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 5px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+#settingsPageMount .extra-menu > button > span:not(.extra-aa) { flex: 1; }
+#settingsPageMount .extra-menu > button > .icon { width: 15px; height: 15px; margin-left: auto; }
+#settingsPageMount .extra-menu > button:hover { background: var(--hover); }
+#settingsPageMount .extra-font-menu .extra-menu { top: auto; bottom: calc(100% + 5px); }
+#settingsPageMount .extra-font-menu .extra-menu > button { min-height: 28px; font-size: 13px; }
+#settingsPageMount .extra-font-menu .extra-menu > button:first-child { margin-bottom: 4px; border-bottom: 1px solid var(--line); border-radius: 0; }
+#settingsPageMount .extra-swatch { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 50%; background: #000; }
+#settingsPageMount .extra-color { display: inline-flex; align-items: center; gap: 7px; height: 28px; min-width: 96px; padding: 0 9px; border: 1px solid var(--line); border-radius: 20px; font-size: 12px; cursor: pointer; }
+#settingsPageMount .extra-color input { width: 14px; height: 14px; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 50%; background: none; cursor: pointer; }
+#settingsPageMount .extra-color input::-webkit-color-swatch-wrapper { padding: 0; }
+#settingsPageMount .extra-color input::-webkit-color-swatch { border: 0; border-radius: 50%; }
+#settingsPageMount .extra-advanced { display: flex; align-items: center; gap: 5px; width: 100%; min-height: 52px; margin-top: 35px; padding: 13px 0; color: var(--text-4); background: transparent; border: 0; border-bottom: 1px solid var(--line); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+#settingsPageMount .extra-advanced[aria-expanded=true] { color: var(--text); }
+#settingsPageMount .extra-advanced[aria-expanded=true] + .extra-group { border-top: 0; }
+#settingsPageMount .extra-advanced + .extra-group > .extra-row { min-height: 61px; padding: 10px 0; }
+#settingsPageMount .extra-advanced + .extra-group > .extra-row:first-child { min-height: 69px; padding: 14px 0; }
+#settingsPageMount .extra-advanced + .extra-group > .extra-spaced-row { border-top: 0; }
+#settingsPageMount .extra-advanced .icon { width: 13px; height: 13px; }
+#settingsPageMount .extra-advanced + .extra-group[hidden] { display: none; }
+#settingsPageMount .extra-number { display: flex; align-items: center; gap: 9px; color: var(--text-3); font-size: 12px; }
+#settingsPageMount .extra-number input { width: 64px; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; appearance: textfield; }
+#settingsPageMount .extra-number input::-webkit-inner-spin-button { appearance: none; }
+#settingsPageMount .extra-segments { display: inline-flex; gap: 3px; }
+#settingsPageMount .extra-segments button { padding: 6px 9px; border: 0; border-radius: 11px; background: transparent; color: var(--text-4); font: inherit; font-size: 13px; cursor: pointer; }
+#settingsPageMount .extra-segments button[aria-pressed=true] { color: var(--text); background: var(--surface-2); }
+#settingsPageMount .extra-appearance .extra-spaced-row { margin-top: 25px; }
+#settingsPageMount .extra-range { appearance: none; width: 160px; max-width: 100%; height: 20px; margin: 0; border: 0; background: transparent; cursor: pointer; }
+#settingsPageMount .extra-range::-webkit-slider-runnable-track { height: 2px; background: #5598ff; }
+#settingsPageMount .extra-range::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; margin-top: -9px; border: 0; border-radius: 50%; background: var(--text); }
+#settingsPageMount [data-extra-range="extraPetSize"]::-webkit-slider-runnable-track { background: linear-gradient(to right, #5598ff var(--range-progress, 25%), #f0f0f1 var(--range-progress, 25%)); }
+#settingsPageMount [data-extra-range="extraPetSize"]::-webkit-slider-thumb { border: 1px solid #dedfe1; background: var(--panel); }
+#settingsPageMount [data-extra-output] { min-width: 30px; text-align: right; font-size: 12px; }
+#settingsPageMount .extra-pet-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-top: -8px; padding-bottom: 12px; }
+#settingsPageMount .extra-pet-heading h4 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 500; }
+#settingsPageMount .extra-pet-heading p { margin: 3px 0 0; color: var(--settings-muted); font-size: 13px; line-height: 18px; }
+#settingsPageMount .extra-pet-heading > div:last-child { display: flex; align-items: center; gap: 8px; }
+#settingsPageMount .extra-pet-list { border-top: 1px solid var(--line); }
+#settingsPageMount .extra-pet-row { display: flex; align-items: center; gap: 12px; min-height: 88px; border-bottom: 1px solid var(--line); }
+#settingsPageMount .extra-pet-row > img { display: block; flex: none; width: 64px; height: 64px; object-fit: contain; }
+#settingsPageMount .extra-pet-row > div { flex: 1; min-width: 0; }
+#settingsPageMount .extra-pet-row strong { font-size: 13px; font-weight: 500; line-height: 18px; }
+#settingsPageMount .extra-pet-row p { margin: 5px 0 0; color: var(--settings-muted); font-size: 13px; line-height: 18px; }
+#settingsPageMount .extra-custom-pets { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 50px; margin-top: 16px; }
+#settingsPageMount .extra-custom-pets strong { font-size: 13px; font-weight: 500; }
+#settingsPageMount .extra-custom-pets p { margin: 5px 0 0; font: 12px/18px var(--font-mono); color: var(--text-3); overflow-wrap: anywhere; }
+#settingsPageMount .extra-custom-pets .extra-button { color: var(--text-4); background: transparent; }
+#settingsPageMount .extra-custom-pets .icon { width: 12px; height: 12px; }
+#settingsPageMount .extra-custom-pets + .extra-group-title { margin-top: 52px; }
+#settingsPageMount .extra-mini-preview { position: fixed; z-index: 80; right: 24px; bottom: 24px; display: flex; align-items: center; gap: 8px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-md); font-size: 12px; }
+#settingsPageMount .extra-mini-preview img { width: 48px; height: 48px; }
+#settingsPageMount .extra-mini-preview button { padding: 4px; border: 0; background: transparent; }
+#settingsPageMount .extra-disabled-integration { display: flex; align-items: center; gap: 12px; min-height: 69px; padding: 14px 0; opacity: .7; }
+#settingsPageMount .extra-disabled-integration > img { flex: none; width: 36px; height: 36px; }
+#settingsPageMount .extra-disabled-integration > div { flex: 1; min-width: 0; }
+#settingsPageMount .extra-disabled-integration .setting-label { font-size: 13px; font-weight: 500; }
+#settingsPageMount .extra-disabled-integration p { margin: 5px 0 0; color: var(--settings-muted); font-size: 13px; line-height: 18px; }
+#settingsPageMount .extra-disabled-integration .toggle { flex: none; margin-left: auto; }
+#settingsPageMount .extra-browser .settings-section-head { margin-bottom: 32px; }
+#settingsPageMount .extra-browser-general { margin-top: 43px; margin-bottom: 12px; }
+#settingsPageMount .extra-browser-general + .extra-group > .extra-row:first-child { min-height: 52px; padding: 11px 0; }
+#settingsPageMount .extra-browser .extra-group-title { margin-top: 51px; }
+#settingsPageMount .extra-browser .extra-browser-general { margin-top: 43px; }
+#settingsPageMount .extra-browser .extra-group-title:not(.extra-browser-general) { margin-bottom: 12px; }
+#settingsPageMount .extra-row .select { min-width: 0; padding-left: 12px; }
+#settingsPageMount .extra-row [data-settings-demo="extraLocalDestination"] { width: 94px; }
+#settingsPageMount .extra-browser-general + .extra-group > .extra-row:first-child .setting-control { padding: 0; }
+#settingsPageMount .extra-local-status:empty { display: none; }
+#settingsPageMount .extra-local-status { color: var(--text-3); font-size: 12px; line-height: 18px; }
+#settingsPageMount .extra-dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 40px); margin: auto; padding: 22px; overflow-y: auto; border: 1px solid var(--line); border-radius: 20px; background: var(--panel); color: var(--text); font: inherit; box-shadow: 0 20px 70px #0002; }
+#settingsPageMount .extra-dialog::backdrop { background: #0002; }
+#settingsPageMount .extra-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#settingsPageMount .extra-dialog header h4 { margin: 0; font-size: 16px; font-weight: 600; }
+#settingsPageMount .extra-dialog header button { padding: 4px; border: 0; background: transparent; color: var(--text-3); }
+#settingsPageMount .extra-dialog header .icon { width: 16px; height: 16px; }
+#settingsPageMount .extra-dialog-note { margin: 18px 0; color: var(--text-3); font-size: 13px; line-height: 20px; }
+#settingsPageMount .extra-dialog-label { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; font-size: 13px; }
+#settingsPageMount .extra-dialog input[type=text] { min-height: 36px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text); font: inherit; }
+#settingsPageMount .extra-dialog-check { display: flex; align-items: center; gap: 8px; padding: 8px 0; font-size: 13px; }
+#settingsPageMount .extra-dialog-empty { padding: 30px 0; color: var(--text-3); font-size: 13px; text-align: center; }
+#settingsPageMount .extra-dialog pre { padding: 12px; overflow: auto; border-radius: 9px; background: var(--surface-2); font-size: 12px; }
+#settingsPageMount .extra-dialog footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+#settingsPageMount .extra-primary { background: var(--text); color: var(--panel); }
+@media (max-width: 880px) {
+  #settingsPageMount .extra-color-modes { gap: 7px; }
+  #settingsPageMount .extra-color-modes button { width: 64px; height: 50px; }
+  #settingsPageMount .extra-color-modes img { width: 57px; height: 42px; }
+  #settingsPageMount .extra-color-mode-row .setting-control { max-width: 62%; }
+}
+@media (max-width: 600px) {
+  #settingsPageMount .extra-color-mode-row { flex-direction: column; align-items: stretch; }
+  #settingsPageMount .extra-color-mode-row .setting-control { align-self: flex-end; max-width: 100%; margin-top: 6px; }
+  #settingsPageMount .extra-pet-heading { flex-direction: column; }
+  #settingsPageMount .extra-pet-heading > div:last-child { align-self: flex-end; }
+  #settingsPageMount .extra-pet-row { gap: 8px; }
+  #settingsPageMount .extra-pet-row p { font-size: 12px; }
+  #settingsPageMount .extra-custom-pets { align-items: flex-start; }
+  #settingsPageMount .extra-theme-menu > .extra-pill { width: 130px; }
+  #settingsPageMount .extra-row .setting-control { max-width: 58%; }
+}

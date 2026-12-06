@@ -1,0 +1,824 @@
+/* Load after codex-settings.css. Shell/nav geometry is owned by the host page. */
+#settingsPageMount .settings-core-section {
+  --core-text: var(--text);
+  --core-muted: var(--settings-muted);
+  --core-line: var(--line);
+  --core-control: var(--settings-control);
+  --core-blue: #3882ff;
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+  padding: 0;
+  color: var(--core-text);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-content:has(> .settings-core-section) {
+  padding-bottom: 0;
+}
+
+#settingsPageMount .settings-core-head {
+  margin: 0;
+}
+
+#settingsPageMount .settings-core-head h3 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 29px;
+  letter-spacing: 0;
+}
+
+#settingsPageMount .settings-core-head p {
+  margin: 6px 0 0;
+  color: var(--core-muted);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-group {
+  margin: 43px 0 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+#settingsPageMount .settings-core-group + .settings-core-group {
+  margin-top: 52px;
+}
+
+#settingsPageMount .settings-core-group-title {
+  margin: 0 0 16px;
+  color: var(--core-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 16px;
+  min-height: 69px;
+  margin: 0;
+  padding: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--core-line);
+  background: transparent;
+}
+
+#settingsPageMount .settings-core-row .setting-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 580px;
+}
+
+#settingsPageMount .settings-core-row .setting-label {
+  color: var(--core-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+#settingsPageMount .settings-core-row .setting-desc {
+  color: var(--core-muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+#settingsPageMount .settings-core-row .setting-control {
+  display: flex;
+  position: relative;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: auto;
+  min-width: 0;
+  max-width: 48%;
+  margin-left: auto;
+}
+
+#settingsPageMount .settings-core-row .select {
+  flex: none;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 28px 0 12px;
+  border: 1px solid #e6e8eb;
+  border-radius: 10px;
+  background-color: transparent;
+  background-position: calc(100% - 18px) 12px, calc(100% - 14px) 12px;
+  background-size: 4px 4px;
+  color: var(--core-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: normal;
+}
+
+#settingsPageMount .settings-core-send-enter .select {
+  width: 74px;
+}
+
+#settingsPageMount .settings-core-destination .select {
+  padding-left: 28px;
+}
+
+#settingsPageMount .settings-core-editor-icon {
+  position: absolute;
+  z-index: 1;
+  top: 3px;
+  left: 4px;
+  width: 21px;
+  height: 21px;
+  pointer-events: none;
+}
+
+#settingsPageMount .settings-core-row .toggle {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 20px;
+}
+
+#settingsPageMount .settings-core-row .toggle-track {
+  height: 20px;
+  border: 0;
+  border-radius: 12px;
+  background: #e7e7e7;
+}
+
+#settingsPageMount .settings-core-row .toggle-track::after {
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: #fff;
+  box-shadow: none;
+}
+
+#settingsPageMount .settings-core-row .toggle input:checked + .toggle-track {
+  background: var(--core-blue);
+}
+
+#settingsPageMount .settings-core-row .toggle input:checked + .toggle-track::after {
+  transform: translateX(12px);
+  background: #fff;
+}
+
+#settingsPageMount .settings-core-row .toggle input:disabled + .toggle-track {
+  opacity: 0.6;
+  cursor: default;
+}
+
+#settingsPageMount .settings-core-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--core-control);
+  color: var(--core-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#settingsPageMount .settings-core-button:hover:not(:disabled),
+#settingsPageMount .settings-core-icon-button:hover {
+  background: #eaeaec;
+}
+
+#settingsPageMount .settings-core-button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+#settingsPageMount .settings-core-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: #246dff;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+#settingsPageMount .settings-core-link:hover {
+  text-decoration: underline;
+}
+
+#settingsPageMount .settings-core-folder {
+  min-width: 0;
+  max-width: 195px;
+  overflow: hidden;
+  color: var(--core-muted);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#settingsPageMount .settings-core-segmented {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+#settingsPageMount .settings-core-segmented button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: #8b919b;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+#settingsPageMount .settings-core-segmented button[aria-pressed="true"] {
+  background: var(--core-control);
+  color: var(--core-text);
+}
+
+#settingsPageMount .settings-core-shortcuts {
+  padding-bottom: 20px;
+}
+
+#settingsPageMount .settings-core-shortcuts::before {
+  content: "";
+  display: block;
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  height: 54px;
+  margin-bottom: -54px;
+  transform: translateY(-72px);
+  background: var(--panel);
+  pointer-events: none;
+}
+
+#settingsPageMount .settings-core-shortcut-tools {
+  position: sticky;
+  z-index: 3;
+  top: -18px;
+  margin-top: 15px;
+  padding: 40px 0 16px;
+  background: linear-gradient(var(--panel) calc(100% - 8px), transparent calc(100% - 8px));
+}
+
+#settingsPageMount .settings-core-shortcut-tools::after {
+  content: "";
+  position: absolute;
+  top: calc(100% - 8px);
+  right: 0;
+  left: 0;
+  height: 28px;
+  background: linear-gradient(var(--panel), transparent);
+  pointer-events: none;
+}
+
+#settingsPageMount .settings-core-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px 0 11px;
+  border: 1px solid #dedfe1;
+  border-radius: 18px;
+  outline: 0;
+  background: transparent;
+  color: var(--core-muted);
+}
+
+#settingsPageMount .settings-core-search > .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.4;
+}
+
+#settingsPageMount .settings-core-search input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--core-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-search input::placeholder {
+  color: #8b919b;
+}
+
+#settingsPageMount .settings-core-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+#settingsPageMount .settings-core-search:focus-within:not(:has([data-core-record-search][aria-pressed="true"])) {
+  border-color: #9aa5b4;
+  outline: 2px solid #3882ff26;
+  outline-offset: 1px;
+}
+
+#settingsPageMount .settings-core-icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #8b919b;
+  cursor: pointer;
+}
+
+#settingsPageMount .settings-core-icon-button .icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+#settingsPageMount .settings-core-icon-button[aria-pressed="true"] {
+  background: var(--core-control);
+  color: var(--core-text);
+}
+
+#settingsPageMount .settings-core-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+#settingsPageMount .settings-core-tabs button {
+  flex: none;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid #e6e8eb;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--core-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+#settingsPageMount .settings-core-tabs button[aria-selected="true"] {
+  border-color: #1f2223;
+  background: #1f2223;
+  color: #fff;
+}
+
+#settingsPageMount .settings-core-shortcut-results > .settings-core-group:first-child {
+  margin-top: 20px;
+}
+
+#settingsPageMount .settings-core-group-child {
+  margin: 0 16px;
+}
+
+#settingsPageMount .settings-core-select-wrap {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+
+#settingsPageMount .settings-core-row .settings-core-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  background-image: none;
+  cursor: pointer;
+}
+
+#settingsPageMount .settings-core-select-trigger > .icon {
+  width: 12px;
+  height: 12px;
+  color: var(--core-muted);
+}
+
+#settingsPageMount .settings-core-select-trigger[aria-expanded="true"] {
+  background: var(--core-control);
+}
+
+#settingsPageMount .settings-core-inline-select .settings-core-select-trigger {
+  justify-content: flex-start;
+  height: 28px;
+  padding: 0 8px 0 0;
+  border-color: transparent;
+  color: var(--core-muted);
+}
+
+#settingsPageMount .settings-core-select-menu {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 4px);
+  right: 0;
+  width: max-content;
+  min-width: max(98px, 100%);
+  padding: 5px 12px;
+  border: 1px solid #dedfe1;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 6px 14px #0001;
+  color: var(--core-text);
+}
+
+#settingsPageMount .settings-core-inline-select .settings-core-select-menu {
+  min-width: 144px;
+}
+
+#settingsPageMount .settings-core-select-menu.is-above {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+#settingsPageMount .settings-core-select-menu > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#settingsPageMount .settings-core-select-menu > button:hover {
+  background: var(--core-control);
+}
+
+#settingsPageMount .settings-core-select-menu > button:focus-visible {
+  outline-offset: 0;
+}
+
+#settingsPageMount .settings-core-select-menu .icon {
+  width: 16px;
+  height: 16px;
+}
+
+#settingsPageMount .settings-core-select-menu > .settings-core-customize {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--core-line);
+  border-radius: 0;
+}
+
+#settingsPageMount .settings-core-shortcut-note {
+  display: block;
+}
+
+#settingsPageMount .settings-core-binding.settings-core-editing {
+  align-items: flex-start;
+  gap: 16px;
+}
+
+#settingsPageMount .settings-core-inline-field {
+  flex: 0 1 144px;
+  min-width: 0;
+}
+
+#settingsPageMount .settings-core-inline-recorder {
+  width: 144px;
+  max-width: 100%;
+  height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--core-blue);
+  border-radius: 8px;
+  outline: none;
+  background: var(--panel);
+  color: var(--core-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+#settingsPageMount .settings-core-inline-recorder::placeholder {
+  color: var(--core-text);
+}
+
+#settingsPageMount .settings-core-inline-recorder[aria-invalid="true"] {
+  border-color: #b63e3b;
+}
+
+#settingsPageMount .settings-core-inline-field .settings-core-error {
+  display: block;
+  width: 250px;
+  max-width: calc(100vw - 48px);
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+#settingsPageMount .settings-core-inline-field .settings-core-error:empty {
+  display: none;
+}
+
+#settingsPageMount .settings-core-cancel {
+  height: 28px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--core-muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+#settingsPageMount .settings-core-shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 0;
+  padding: 14px 0;
+}
+
+#settingsPageMount .settings-core-multiple-bindings {
+  padding: 15px 0;
+}
+
+#settingsPageMount .settings-core-multiple-bindings:has(.settings-core-editing) {
+  padding: 12px 0;
+}
+
+#settingsPageMount .settings-core-shortcut-row .setting-copy {
+  padding-right: 20px;
+}
+
+#settingsPageMount .settings-core-shortcut-row .setting-control {
+  display: block;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+#settingsPageMount .settings-core-bindings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+#settingsPageMount .settings-core-binding {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 24px;
+}
+
+#settingsPageMount .settings-core-binding kbd {
+  display: inline-block;
+  flex: none;
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: #f0f0f1;
+  box-shadow: none;
+  color: #646c78;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+#settingsPageMount .settings-core-unassigned {
+  color: var(--core-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-delete {
+  margin-left: auto;
+}
+
+#settingsPageMount .settings-core-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 24px;
+  color: var(--core-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-empty {
+  margin: 36px 0 0;
+  color: var(--core-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-dialog {
+  width: min(440px, calc(100vw - 40px));
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 48px);
+  margin: auto;
+  padding: 24px;
+  overflow: auto;
+  border: 1px solid #dedfe1;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 16px 64px #0002;
+  color: var(--core-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-dialog::backdrop {
+  background: #0005;
+  backdrop-filter: blur(8px);
+}
+
+#settingsPageMount .settings-core-dialog h4 {
+  margin: 0 0 16px;
+  color: var(--core-text);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+#settingsPageMount .settings-core-field-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--core-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-dialog .text-input {
+  display: block;
+  width: 100%;
+  height: 36px;
+  padding: 8px 10px;
+  border: 1px solid #dedfe1;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--core-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-dialog-help {
+  margin: 10px 0 0;
+  color: var(--core-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-error {
+  min-height: 20px;
+  margin: 8px 0 0;
+  color: #b63e3b;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#settingsPageMount .settings-core-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+#settingsPageMount .settings-core-primary {
+  background: #242628;
+  color: #fff;
+}
+
+#settingsPageMount .settings-core-primary:hover:not(:disabled) {
+  background: #414345;
+}
+
+#settingsPageMount .settings-core-section button:focus-visible,
+#settingsPageMount .settings-core-section .select:focus-visible,
+#settingsPageMount .settings-core-section .text-input:focus-visible {
+  outline: 2px solid var(--core-blue);
+  outline-offset: 2px;
+}
+
+@media (max-width: 700px) {
+  #settingsPageMount .settings-core-section {
+    padding-top: 0;
+  }
+
+  #settingsPageMount .settings-core-row .setting-control {
+    max-width: 45%;
+  }
+
+  #settingsPageMount .settings-core-shortcut-row {
+    grid-template-columns: minmax(0, 1fr) minmax(130px, 1fr);
+  }
+
+  #settingsPageMount .settings-core-shortcut-row .setting-control {
+    max-width: none;
+  }
+
+  #settingsPageMount .settings-core-folder {
+    max-width: 110px;
+  }
+}
+
+@media (max-width: 460px) {
+  #settingsPageMount .settings-core-row {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  #settingsPageMount .settings-core-row .setting-copy {
+    flex-basis: 100%;
+  }
+
+  #settingsPageMount .settings-core-row .setting-control {
+    flex-basis: auto;
+    max-width: 100%;
+    margin-left: 0;
+  }
+
+  #settingsPageMount .settings-core-shortcut-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #settingsPageMount .settings-core-shortcut-row .setting-copy {
+    padding-right: 0;
+  }
+
+  #settingsPageMount .settings-core-binding {
+    width: 100%;
+  }
+}
+
+#settingsPageMount .settings-core-notifications .settings-core-select-menu {
+  min-width: 242px;
+}
+
+#settingsPageMount .settings-core-select-wrap[data-core-select="coreSendMessage"] .settings-core-select-menu {
+  min-width: 228px;
+}
