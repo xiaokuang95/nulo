@@ -51,6 +51,7 @@ func (a *app) rewindDialog(c *ui.Context) {
 					if row.Clicked() {
 						a.rewindIndex = idx
 						a.rewindRestoreFiles = item.Snapshot
+						a.rewindError = ""
 					}
 					row.Children(func() {
 						a.icon(c, "corner", 13, chooser(idx == a.rewindIndex, p.accent, p.text4))
@@ -65,6 +66,9 @@ func (a *app) rewindDialog(c *ui.Context) {
 				}
 			})
 		})
+		if a.rewindError != "" {
+			ui.Text(c, a.rewindError).MaxWidth(560).FontSize(11).LineHeight(1.5).TextColor(p.bad)
+		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
 			if a.button(c, "Cancel").Clicked() {

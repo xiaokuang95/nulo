@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/xiaokuang95/nulo/sdk/internal/ai"
@@ -135,74 +132,22 @@ func (s *AgentSessionServices) ensurePlugins() {
 			},
 		})
 		s.plugins = host
-		for _, path := range s.pluginSources() {
-			sources, err := plugin.Discover(path)
-			if err != nil {
-				s.addPluginDiagnostic(PluginDiagnostic{Path: path, Message: err.Error()})
-				continue
+		discoverPlugins(s.pluginOptions(), func(source plugin.Source, info PluginInfo) {
+			if info.Disabled {
+				return
 			}
-			for _, source := range sources {
-				var loadErr error
-				switch source.Kind {
-				case plugin.SourceProtocol:
-					_, loadErr = host.LoadProtocol(source.Path)
-				default:
-					_, loadErr = host.Load(source.Path)
-				}
-				if loadErr != nil {
-					s.addPluginDiagnostic(PluginDiagnostic{Path: source.Path, Message: loadErr.Error()})
-				}
+			var loadErr error
+			switch source.Kind {
+			case plugin.SourceProtocol:
+				_, loadErr = host.LoadProtocol(source.Path)
+			default:
+				_, loadErr = host.Load(source.Path)
 			}
-		}
+			if loadErr != nil {
+				s.addPluginDiagnostic(PluginDiagnostic{Path: source.Path, Message: loadErr.Error()})
+			}
+		}, s.addPluginDiagnostic)
 	})
-}
-
-func (s *AgentSessionServices) pluginSources() []string {
-	var paths []string
-	if s.SettingsManager != nil {
-		paths = append(paths, s.SettingsManager.GetExtensionPaths()...)
-	}
-	if s.AgentDir != "" {
-		for _, name := range []string{"plugins", "extensions"} {
-			if path := filepath.Join(s.AgentDir, name); pathExists(path) {
-				paths = append(paths, path)
-			}
-		}
-	}
-	if s.ProjectTrusted && s.CWD != "" {
-		for _, name := range []string{"plugins", "extensions"} {
-			if path := filepath.Join(s.CWD, ".nulo", name); pathExists(path) {
-				paths = append(paths, path)
-			}
-		}
-	}
-	paths = append(paths, s.PluginPaths...)
-	seen := map[string]bool{}
-	var out []string
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(s.CWD, path)
-		}
-		abs, err := filepath.Abs(path)
-		if err == nil {
-			path = abs
-		}
-		if seen[path] {
-			continue
-		}
-		seen[path] = true
-		out = append(out, path)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func pathExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 func (s *AgentSessionServices) addPluginDiagnostic(d PluginDiagnostic) {

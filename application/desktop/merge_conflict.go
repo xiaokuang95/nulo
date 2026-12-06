@@ -72,7 +72,7 @@ func (a *app) refreshMergeConflicts() {
 func (a *app) mergeConflictFullPath(path string) (string, string, error) {
 	root := filepath.Clean(a.mergeConflictRoot)
 	clean := filepath.Clean(path)
-	if root == "" || clean == "." || clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+	if a.mergeConflictRoot == "" || !filepath.IsLocal(clean) || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, `\`) || clean == "." {
 		return "", "", errors.New("invalid conflict path")
 	}
 	full := filepath.Join(root, clean)

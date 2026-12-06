@@ -299,11 +299,13 @@ func restoreCheckpoint(agentDir string, s *session, key string) (int, error) {
 			restored++
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return restored, err
-		}
-		_ = os.Remove(full)
 		if file.Symlink {
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				return restored, err
+			}
+			if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return restored, err
+			}
 			if err := os.Symlink(file.LinkTarget, full); err != nil {
 				return restored, err
 			}
@@ -318,11 +320,13 @@ func restoreCheckpoint(agentDir string, s *session, key string) (int, error) {
 		if mode == 0 {
 			mode = 0o644
 		}
-		if err := os.WriteFile(full, data, mode); err != nil {
+		if err := writeConfigFile(full, data); err != nil {
 			return restored, err
 		}
-		_ = os.Chmod(full, mode)
 		restored++
+		if err := os.Chmod(full, mode); err != nil {
+			return restored, err
+		}
 	}
 	return restored, nil
 }

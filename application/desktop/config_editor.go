@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/xiaokuang95/nulo/sdk"
@@ -42,11 +43,27 @@ func (a *app) saveConfigEditor() {
 		a.configOpen = false
 		return
 	}
-	if filepath.Base(path) == "mcp.json" {
-		var value any
-		if err := json.Unmarshal([]byte(a.configText), &value); err != nil {
-			a.pendingToast = "MCP: invalid JSON: " + err.Error()
+	if a.configAfter != nil && a.host != nil {
+		if err := a.host.validateConfigReload(a); err != nil {
+			a.pendingToast = "Config: " + err.Error()
 			return
+		}
+	}
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		var value map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(a.configText), &value); err != nil || value == nil {
+			a.pendingToast = "Config: invalid JSON object"
+			if err != nil {
+				a.pendingToast += ": " + err.Error()
+			}
+			return
+		}
+		if filepath.Base(path) == "settings.json" {
+			var settings sdk.Settings
+			if err := json.Unmarshal([]byte(a.configText), &settings); err != nil {
+				a.pendingToast = "Config: invalid settings: " + err.Error()
+				return
+			}
 		}
 	}
 	previous, readErr := os.ReadFile(path)
@@ -61,12 +78,16 @@ func (a *app) saveConfigEditor() {
 	}
 	if a.configAfter != nil {
 		if err := a.configAfter(); err != nil {
+			var restoreErr error
 			if existed {
-				_ = writeConfigFile(path, previous)
+				restoreErr = writeConfigFile(path, previous)
 			} else {
-				_ = os.Remove(path)
+				restoreErr = os.Remove(path)
 			}
-			a.pendingToast = "Config: " + err.Error()
+			if a.host != nil && restoreErr == nil {
+				restoreErr = a.host.reloadAfterConfig(a)
+			}
+			a.pendingToast = "Config: " + errors.Join(err, restoreErr).Error()
 			return
 		}
 	}
@@ -110,7 +131,14 @@ func (h *desktopHost) validateConfigReload(a *app) error {
 			if s.Status == "running" || s.Status == "awaiting" {
 				return errors.New("stop running sessions first")
 			}
-			if e := h.engine(s); e != nil && !s.Welcome && (s.Path == "" || !fileExists(s.Path)) {
+			h.mu.Lock()
+			e := h.engines[s.ID]
+			busy := e != nil && (e.sending || len(e.prompts) > 0)
+			h.mu.Unlock()
+			if busy {
+				return errors.New("stop sessions and send or remove queued messages before reloading configuration")
+			}
+			if e != nil && !s.Welcome && (s.Path == "" || !fileExists(s.Path)) {
 				return errors.New("send the current session before reloading configuration")
 			}
 		}
@@ -131,6 +159,7 @@ func (h *desktopHost) reloadAfterConfig(a *app) error {
 	h.mu.Unlock()
 	for _, s := range a.sessions {
 		h.dropEngine(s)
+		s.NativePluginsListed = false
 	}
 	for _, svcs := range services {
 		_ = svcs.Close()

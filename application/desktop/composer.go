@@ -29,20 +29,28 @@ var slashCommands = []slashCommand{
 
 func (a *app) composer(c *ui.Context, s *session) {
 	p := a.pal()
-	approval := s.pendingApproval()
-	bottom := float32(13)
+	if a.sessionFlags[s.ID].Archived {
+		ui.Row(c).FillWidth().Padding(16, 24).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "This chat is archived").FontSize(13).TextColor(p.text3).Grow(1)
+			if a.smallButton(c, "Restore chat").Clicked() {
+				a.archiveSession(s, false)
+			}
+		})
+		return
+	}
+	bottom := float32(16)
 	if a.compactDensity {
 		bottom = 8
 	}
-	dock := ui.Column(c).Shrink(0).FillWidth().Padding(0, 24, bottom, 24).Background(p.bg)
+	dock := ui.Column(c).Shrink(0).FillWidth().Padding(0, 24, bottom, 24).Background(p.surface)
 	dock.Children(func() {
-		wrap := ui.Column(c).WidthPercent(100).MaxWidth(820).AlignSelf(ui.Center)
+		wrap := ui.Column(c).WidthPercent(100).MaxWidth(736).AlignSelf(ui.Center)
 		wrap.Children(func() {
 			a.composerBox(c, s)
+			a.composerProject(c, s)
 			a.composerMeta(c, s)
 		})
 	})
-	_ = approval
 }
 
 func (a *app) composerBox(c *ui.Context, s *session) {
@@ -52,12 +60,37 @@ func (a *app) composerBox(c *ui.Context, s *session) {
 	if approval != nil {
 		border = p.warn.Alpha(0.38)
 	}
-	box := ui.Column(c).FillWidth().Clip().Radius(13).Border(1, border).Background(p.surface).
-		Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22))
+	shadow := ui.RGBA(0, 0, 0, 0.22)
+	if !p.dark {
+		shadow = ui.RGBA(0, 0, 0, 0.06)
+	}
+	box := ui.Column(c).FillWidth().Clip().Radius(20).Border(1, border).Background(p.surface).
+		Shadow(0, 12, 32, 0, shadow)
+	miniComposer := a.browserExpanded && !s.browserTabs.ChatActive
+	if miniComposer {
+		box.MinHeight(100).Radius(22).BorderColor(chooser(p.dark, p.lineStrong, ui.Hex("#ededed"))).
+			Shadow(0, 8, 20, 0, ui.RGBA(0, 0, 0, 0.12))
+	}
 	if paths := box.DroppedFiles(); len(paths) > 0 {
 		a.addAttachments(paths)
 	}
 	box.Children(func() {
+		a.promptQueue(c, s)
+		if miniComposer {
+			ui.Row(c).FillWidth().Height(46).Shrink(0).Padding(0, 10).Gap(8).AlignItems(ui.Center).
+				BorderWidth(0, 0, 1, 0).BorderColor(chooser(p.dark, p.line, ui.Hex("#ededed"))).Children(func() {
+				collapse := ui.ButtonBase(c).Size(22, 22).Radius(5).Label("Collapse floating chat")
+				if collapse.Hovered() {
+					collapse.Background(p.hover)
+				}
+				if collapse.Clicked() {
+					a.browserChatCollapsed = true
+					a.showChatOptions = false
+				}
+				collapse.Children(func() { a.icon(c, "minus", 12, p.text3) })
+				ui.Text(c, "Chat").FontSize(13).FontWeight(500).TextColor(p.text3).Grow(1)
+			})
+		}
 		editing := a.editingMessage(s)
 		if editing {
 			ui.Row(c).FillWidth().Height(30).Padding(0, 12).Gap(7).AlignItems(ui.Center).
@@ -72,107 +105,168 @@ func (a *app) composerBox(c *ui.Context, s *session) {
 		if len(a.attachments) > 0 {
 			a.attachmentTray(c)
 		}
-		placeholder := "Ask nulo to build, debug, or explain…"
+		placeholder := "Ask for follow-up changes"
+		if s.Welcome {
+			placeholder = "Do anything"
+		}
 		if editing {
 			placeholder = "Edit message…"
 		}
-		minHeight := float32(54)
-		if a.compactDensity {
-			minHeight = 44
-		}
-		in := ui.TextAreaBase(c, &a.draft).Placeholder(placeholder).
-			Label("Message nulo").FontSize(14).LineHeight(1.6).TextColor(p.text).
-			Padding(13, 15, 6, 15).MinHeight(minHeight).MaxHeight(184).Lines(1, 8).
-			OnPaste(func(text string) bool { return a.pasteClipboardImage(c, text) })
-		if a.focusComposer {
-			in.AutoFocus()
-			a.focusComposer = false
-		}
+		drawInput := func() {
+			minHeight := float32(58)
+			padding := [4]float32{10, 15, 6, 15}
+			lines := [2]int{1, 8}
+			if s.Welcome {
+				minHeight = 60
+			}
+			if a.compactDensity {
+				minHeight = 44
+			}
+			if miniComposer {
+				minHeight = 18
+				padding = [4]float32{0, 12, 0, 12}
+				lines = [2]int{1, 2}
+			}
+			in := ui.TextAreaBase(c, &a.draft).Placeholder(placeholder).
+				Label("Message nulo").FontSize(14).LineHeight(1.6).TextColor(p.text).
+				Padding(padding[0], padding[1], padding[2], padding[3]).MinHeight(minHeight).MaxHeight(184).Lines(lines[0], lines[1]).
+				OnPaste(func(text string) bool { return a.pasteClipboardImage(c, text) })
+			if miniComposer {
+				in.Width(0).Grow(1).MinWidth(0).Height(38).MaxHeight(38).FontSize(13).Padding(8, 4).
+					PlaceholderColor(chooser(p.dark, p.text4, ui.Hex("#c2c5c9")))
+			}
+			if a.focusComposer {
+				in.Focus()
+				a.focusComposer = false
+			}
 
-		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEscape {
-				if a.slashOpen || a.mentionOpen {
-					a.slashOpen, a.mentionOpen = false, false
-					return true
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEscape {
+					if a.slashOpen || a.mentionOpen {
+						a.slashOpen, a.mentionOpen = false, false
+						return true
+					}
+					if a.editingMessage(s) {
+						a.cancelMessageEdit(true)
+						return true
+					}
+					return false
 				}
-				if a.editingMessage(s) {
-					a.cancelMessageEdit(true)
+				if a.slashOpen {
+					items := a.filteredSlash()
+					switch k.Key {
+					case ui.KeyUp:
+						if len(items) > 0 {
+							a.slashIndex = (a.slashIndex - 1 + len(items)) % len(items)
+						}
+						return true
+					case ui.KeyDown:
+						if len(items) > 0 {
+							a.slashIndex = (a.slashIndex + 1) % len(items)
+						}
+						return true
+					case ui.KeyTab:
+						if len(items) > 0 {
+							a.slashIndex = max(0, min(a.slashIndex, len(items)-1))
+							text := items[a.slashIndex].Name + " "
+							a.draft = text
+							k.SetText(text)
+							return true
+						}
+					case ui.KeyEnter:
+						if len(items) > 0 {
+							a.runSlash(items[max(0, min(a.slashIndex, len(items)-1))].Name)
+							k.SetText("")
+							return true
+						}
+					}
+				}
+				if a.mentionOpen {
+					items := a.currentMentions()
+					switch k.Key {
+					case ui.KeyUp:
+						if len(items) > 0 {
+							a.mentionIndex = (a.mentionIndex - 1 + len(items)) % len(items)
+						}
+						return true
+					case ui.KeyDown:
+						if len(items) > 0 {
+							a.mentionIndex = (a.mentionIndex + 1) % len(items)
+						}
+						return true
+					case ui.KeyTab:
+						if len(items) > 0 {
+							a.insertMention(items[max(0, min(a.mentionIndex, len(items)-1))])
+							k.SetText(a.draft)
+							return true
+						}
+					case ui.KeyEnter:
+						if len(items) > 0 {
+							a.insertMention(items[max(0, min(a.mentionIndex, len(items)-1))])
+							k.SetText(a.draft)
+							return true
+						}
+					}
+				}
+				if k.Key == ui.KeyEnter && k.Mods == 0 {
+					a.send(k.Text())
+					k.SetText(a.draft)
 					return true
 				}
 				return false
+			})
+			if in.Changed() {
+				a.syncMenus()
+				a.scheduleSessionRecovery()
 			}
-			if a.slashOpen {
-				items := a.filteredSlash()
-				switch k.Key {
-				case ui.KeyUp:
-					if len(items) > 0 {
-						a.slashIndex = (a.slashIndex - 1 + len(items)) % len(items)
-					}
-					return true
-				case ui.KeyDown:
-					if len(items) > 0 {
-						a.slashIndex = (a.slashIndex + 1) % len(items)
-					}
-					return true
-				case ui.KeyTab:
-					if len(items) > 0 {
-						a.slashIndex = max(0, min(a.slashIndex, len(items)-1))
-						text := items[a.slashIndex].Name + " "
-						a.draft = text
-						k.SetText(text)
-						return true
-					}
-				case ui.KeyEnter:
-					if len(items) > 0 {
-						a.runSlash(items[max(0, min(a.slashIndex, len(items)-1))].Name)
-						k.SetText("")
-						return true
-					}
-				}
-			}
-			if a.mentionOpen {
-				items := a.currentMentions()
-				switch k.Key {
-				case ui.KeyUp:
-					if len(items) > 0 {
-						a.mentionIndex = (a.mentionIndex - 1 + len(items)) % len(items)
-					}
-					return true
-				case ui.KeyDown:
-					if len(items) > 0 {
-						a.mentionIndex = (a.mentionIndex + 1) % len(items)
-					}
-					return true
-				case ui.KeyTab:
-					if len(items) > 0 {
-						a.insertMention(items[max(0, min(a.mentionIndex, len(items)-1))])
-						k.SetText(a.draft)
-						return true
-					}
-				case ui.KeyEnter:
-					if len(items) > 0 {
-						a.insertMention(items[max(0, min(a.mentionIndex, len(items)-1))])
-						k.SetText(a.draft)
-						return true
-					}
-				}
-			}
-			if k.Key == ui.KeyEnter && k.Mods == 0 {
-				a.send(k.Text())
-				k.SetText("")
-				return true
-			}
-			return false
-		})
-		if in.Changed() {
-			a.syncMenus()
+		}
+		if !miniComposer {
+			drawInput()
 		}
 
-		toolbar := ui.Row(c).FillWidth().Height(38).Padding(5, 8, 8, 9).Gap(4).AlignItems(ui.Center)
+		toolbarHeight := float32(38)
+		toolbarPadding := [4]float32{5, 8, 8, 9}
+		if miniComposer {
+			toolbarHeight = 52
+			toolbarPadding = [4]float32{8, 8, 0, 8}
+		}
+		toolbar := ui.Row(c).FillWidth().Height(toolbarHeight).Shrink(0).
+			Padding(toolbarPadding[0], toolbarPadding[1], toolbarPadding[2], toolbarPadding[3]).
+			Gap(4).AlignItems(ui.Center)
 		toolbar.Children(func() {
-			a.iconButton(c, "paperclip", "Attach files", false, a.pickAttachments)
+			a.iconButton(c, "plus", "Attach files", false, a.pickAttachments)
+			if miniComposer {
+				drawInput()
+				options := a.iconButton(c, "sliders-horizontal", "Chat options", a.showChatOptions, nil).Radius(14)
+				if options.Clicked() {
+					a.showChatOptions = !a.showChatOptions
+					a.showPerm, a.showEnv, a.showModel = false, false, false
+				}
+				if a.showChatOptions {
+					ui.Popover(c, options, &a.showChatOptions, func() { a.chatOptionsPopover(c, s) }).
+						Background(p.surface).Radius(18).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.10))
+				}
+				a.sendButton(c, s)
+				return
+			}
 
-			perm := a.chip(c, "shield", approvalLabel(s.Approval), a.showPerm)
+			perm := ui.Element{}
+			if s.Welcome && (a.browserHidden || s.browserTabs.ChatActive) {
+				label := approvalLabel(s.Approval)
+				if s.Approval == "manual" {
+					label = "Ask for approval"
+				}
+				perm = ui.ButtonBase(c).Height(28).Padding(0, 6).Shrink(0).Radius(6).
+					Label(approvalLabel(s.Approval)).Tooltip(approvalLabel(s.Approval))
+				if a.showPerm || perm.Hovered() {
+					perm.Background(p.surface2)
+				}
+				perm.Children(func() { ui.Text(c, label).FontSize(12).TextColor(p.text4).SingleLine() })
+			} else if s.Welcome {
+				perm = a.iconButton(c, "hand", approvalLabel(s.Approval), a.showPerm, nil)
+			} else {
+				perm = a.chip(c, "shield", approvalLabel(s.Approval), a.showPerm)
+			}
 			if perm.Clicked() {
 				a.showPerm = !a.showPerm
 				a.showEnv, a.showModel = false, false
@@ -181,26 +275,10 @@ func (a *app) composerBox(c *ui.Context, s *session) {
 				ui.Popover(c, perm, &a.showPerm, func() { a.permissionPopover(c, s) })
 			}
 
-			envLabel := "Local · " + s.Branch
-			if s.Env == "Worktree" && s.Worktree != "" {
-				envLabel = "Worktree · " + s.Worktree
-			}
-			env := a.chip(c, "git-branch", envLabel, a.showEnv)
-			if env.Clicked() {
-				a.showEnv = !a.showEnv
-				a.showPerm, a.showModel = false, false
-			}
-			if a.showEnv {
-				ui.Popover(c, env, &a.showEnv, func() { a.environmentPopover(c, s) })
+			if !s.Welcome {
+				ui.Spacer(c)
 			}
 
-			ui.Spacer(c)
-
-			if a.mainViewWidth >= 600 {
-				a.contextPill(c, s, func() {
-					a.openDock(3)
-				})
-			}
 			model := a.modelChip(c, s)
 			if model.Clicked() {
 				a.showModel = !a.showModel
@@ -258,6 +336,7 @@ func (a *app) addAttachments(paths []string) {
 	if len(a.attachments) > 0 {
 		a.pendingToast = "Attached " + filepath.Base(a.attachments[len(a.attachments)-1])
 	}
+	a.scheduleSessionRecovery()
 }
 
 func (a *app) attachmentTray(c *ui.Context) {
@@ -293,6 +372,7 @@ func (a *app) attachmentTray(c *ui.Context) {
 	})
 	if remove >= 0 && remove < len(a.attachments) {
 		a.attachments = append(a.attachments[:remove], a.attachments[remove+1:]...)
+		a.scheduleSessionRecovery()
 	}
 }
 
@@ -508,17 +588,25 @@ func (a *app) contextPill(c *ui.Context, s *session, onClick func()) {
 
 func (a *app) modelChip(c *ui.Context, s *session) ui.Element {
 	p := a.pal()
-	label := a.trimmed(s.modelName(), 26)
+	label := a.trimmed(s.modelName(), 22)
+	if thinking := s.thinkingName(); thinking != "" {
+		label += " · " + thinking
+	}
 	b := ui.ButtonBase(c).Height(26).Padding(0, 7).Gap(5).Radius(6).
 		Background(ui.Transparent).Label("Switch model")
+	if s.Welcome {
+		b.Grow(1).Shrink(1).MinWidth(0).Justify(ui.End)
+	}
 	if a.showModel {
 		b.Background(p.surface2).BorderColor(p.lineStrong)
 	} else if b.Hovered() {
 		b.Background(p.surface2).BorderColor(p.line)
 	}
 	b.Children(func() {
-		a.icon(c, "sparkles", 13, p.accent2)
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.text3).SingleLine()
+		text := ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.text3).SingleLine()
+		if s.Welcome {
+			text.Shrink(1).MinWidth(0)
+		}
 		a.icon(c, "chevron-down", 11, p.text4)
 	})
 	return b
@@ -543,7 +631,10 @@ func (a *app) sendButton(c *ui.Context, s *session) {
 		iconName, label = "stop", "Stop generation"
 		bg, color = p.warnSoft, p.warn
 	}
-	b := ui.ButtonBase(c).Size(29, 29).Radius(8).Background(bg).Label(label)
+	if empty && !running && a.browserExpanded && !s.browserTabs.ChatActive && !p.dark {
+		bg, color = ui.Hex("#909091"), ui.Hex("#ffffff")
+	}
+	b := ui.ButtonBase(c).Size(29, 29).Radius(15).Background(bg).Label(label)
 	if b.Hovered() && (!empty || running) {
 		b.Background(p.accent2)
 	}
@@ -559,7 +650,77 @@ func (a *app) sendButton(c *ui.Context, s *session) {
 	})
 }
 
+func (a *app) composerProject(c *ui.Context, s *session) {
+	p := a.pal()
+	ui.Row(c).FillWidth().Height(42).Padding(0, 10).Gap(8).AlignItems(ui.Center).
+		Radius(0, 0, 18, 18).Background(p.surface2).Children(func() {
+		project := ui.ButtonBase(c).Height(30).Padding(0, 6).Gap(7).Radius(6).
+			Justify(ui.Start).Label("Choose chat project").Tooltip(s.CWD)
+		if project.Hovered() {
+			project.Background(p.hover)
+		}
+		project.Menu(func(m *ui.Menu) {
+			for _, group := range a.projects {
+				g := group
+				if a.projectHidden(g) {
+					continue
+				}
+				if m.Item(a.projectDisplayName(g.Key)).Checked(s.Project == g.Key).Chosen() {
+					a.chooseComposerProject(g)
+				}
+			}
+			m.Separator()
+			if m.Item("Browse projects…").Chosen() {
+				a.openPage("projects")
+			}
+			if m.Item("Open project folder…").Chosen() {
+				a.pickProject()
+			}
+		})
+		project.Children(func() {
+			a.icon(c, "folder-plus", 13, p.text4)
+			ui.Text(c, "Work in "+a.projectDisplayName(s.Project)).FontSize(12).TextColor(p.text3).SingleLine()
+			a.icon(c, "chevron-down", 11, p.text4)
+		})
+		ui.Spacer(c)
+		env := ui.ButtonBase(c).Height(28).Padding(0, 6).Gap(6).Radius(6).
+			Label("Choose chat environment").Tooltip(s.Env + " · " + s.Branch)
+		if env.Hovered() {
+			env.Background(p.hover)
+		}
+		env.Children(func() {
+			a.icon(c, "git-branch", 12, p.text4)
+			ui.Text(c, a.trimmed(s.Branch, 24)).FontSize(12).TextColor(p.text3).SingleLine()
+			a.icon(c, "chevron-down", 10, p.text4)
+		})
+		if env.Clicked() {
+			a.showEnv = !a.showEnv
+			a.showPerm, a.showModel = false, false
+		}
+		if a.showEnv {
+			ui.Popover(c, env, &a.showEnv, func() { a.environmentPopover(c, s) })
+		}
+	})
+}
+
+func (a *app) chooseComposerProject(g projectGroup) {
+	if s := a.active(); s == nil || s.Project == g.Key {
+		return
+	}
+	previousID := a.activeID
+	draft := a.draft
+	attachments := append([]string(nil), a.attachments...)
+	a.newSessionFor(g)
+	if a.activeID != previousID {
+		a.draft, a.attachments = draft, attachments
+		a.scheduleSessionRecovery()
+	}
+}
+
 func (a *app) composerMeta(c *ui.Context, s *session) {
+	if s.pendingApproval() == nil && s.Status != "running" {
+		return
+	}
 	p := a.pal()
 	row := ui.Row(c).FillWidth().Padding(6, 3, 0, 3).Gap(8).AlignItems(ui.Center)
 	row.Children(func() {
@@ -575,12 +736,6 @@ func (a *app) composerMeta(c *ui.Context, s *session) {
 				ui.Text(c, "Enter to send · Shift+Enter for a new line").Font("monospace").FontSize(10).TextColor(p.text4).SingleLine()
 			}
 		})
-		right := ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.providerLabel(s.modelProvider())).Font("monospace").FontSize(10).TextColor(p.text4)
-			ui.Text(c, "·").Font("monospace").FontSize(10).TextColor(p.text4.Alpha(0.45))
-			ui.Text(c, s.thinkingName()+" reasoning").Font("monospace").FontSize(10).TextColor(p.text4)
-		})
-		_ = right
 	})
 }
 
@@ -593,6 +748,93 @@ func (a *app) providerLabel(id string) string {
 	return id
 }
 
+func (a *app) chatOptionsPopover(c *ui.Context, s *session) {
+	p := a.pal()
+	panel := ui.Column(c).Width(400).Padding(0, 6)
+	panel.Children(func() {
+		computer := ui.ButtonBase(c).FillWidth().Height(28).Padding(0, 8).Gap(8).Radius(6).
+			Justify(ui.Start).Label("Choose computer or project")
+		if computer.Hovered() {
+			computer.Background(p.surface2)
+		}
+		computer.Menu(func(m *ui.Menu) {
+			if m.Item("This computer").Checked(s.Env == "Local").Chosen() {
+				a.switchEnvironment(s, "Local")
+			}
+			if m.Item("Worktree").Checked(s.Env == "Worktree").Chosen() {
+				a.switchEnvironment(s, "Worktree")
+			}
+			m.Separator()
+			if m.Item("Choose project folder…").Chosen() {
+				a.pickProject()
+			}
+		})
+		computer.Children(func() {
+			a.icon(c, "laptop", 14, p.text2)
+			label := "This computer"
+			if s.Env == "Worktree" {
+				label = "Worktree"
+			}
+			ui.Text(c, label).FontSize(12).TextColor(p.text2)
+			a.icon(c, "chevron-down", 11, p.text4)
+		})
+		folder := ui.ButtonBase(c).FillWidth().Height(28).Padding(0, 8).Gap(8).Radius(6).
+			Justify(ui.Start).Label("Choose project folder")
+		if folder.Hovered() {
+			folder.Background(p.surface2)
+		}
+		if folder.Clicked() {
+			a.pickProject()
+		}
+		folder.Children(func() {
+			a.icon(c, "folder", 14, p.text4)
+			ui.Text(c, "Choose project").FontSize(12).TextColor(p.text4)
+		})
+		model := ui.ButtonBase(c).FillWidth().Height(28).Padding(0, 8).Gap(8).Radius(6).
+			Justify(ui.Start).Label("Switch model")
+		if model.Hovered() || a.showModel {
+			model.Background(p.surface2)
+		}
+		model.Children(func() {
+			a.icon(c, "brain", 14, p.text2)
+			label := s.modelName()
+			if thinking := s.thinkingName(); thinking != "" {
+				label += " · " + thinking
+			}
+			ui.Text(c, label).FontSize(12).TextColor(p.text2).Grow(1).Shrink(1).MinWidth(0).SingleLine()
+			a.icon(c, "chevron-right", 11, p.text4)
+		})
+		if model.Clicked() {
+			a.showModel = !a.showModel
+			a.showPerm = false
+		}
+		if a.showModel {
+			ui.Popover(c, model, &a.showModel, func() { a.modelPopover(c, s) })
+		}
+		permissionLabel := approvalLabel(s.Approval)
+		if s.Approval == "manual" {
+			permissionLabel = "Ask for approval"
+		}
+		permission := ui.ButtonBase(c).FillWidth().Height(28).Padding(0, 8).Gap(8).Radius(6).
+			Justify(ui.Start).Label(permissionLabel)
+		if permission.Hovered() || a.showPerm {
+			permission.Background(p.surface2)
+		}
+		if permission.Clicked() {
+			a.showPerm = !a.showPerm
+			a.showModel = false
+		}
+		permission.Children(func() {
+			a.icon(c, "hand", 14, p.text3)
+			ui.Text(c, permissionLabel).FontSize(12).TextColor(p.text2).Grow(1)
+			a.icon(c, "chevron-right", 11, p.text4)
+		})
+		if a.showPerm {
+			ui.Popover(c, permission, &a.showPerm, func() { a.permissionPopover(c, s) })
+		}
+	})
+}
+
 func (a *app) permissionPopover(c *ui.Context, s *session) {
 	p := a.pal()
 	panel := ui.Column(c).Width(320).Padding(6)
@@ -603,7 +845,7 @@ func (a *app) permissionPopover(c *ui.Context, s *session) {
 		})
 		options := []struct{ id, title, desc string }{
 			{"manual", "Manual", "Ask before commands and file edits"},
-			{"auto-edits", "Auto edits", "Run commands; ask before writes"},
+			{"auto-edits", "Auto edits", "Allow file edits; ask before commands"},
 			{"plan", "Plan only", "Read and plan; never change files"},
 			{"auto", "Auto", "Run commands and edits without asking"},
 		}
@@ -619,6 +861,7 @@ func (a *app) permissionPopover(c *ui.Context, s *session) {
 			if row.Clicked() {
 				s.Approval = opt.id
 				a.showPerm = false
+				a.focusComposer = true
 				a.pendingToast = "Permission mode: " + opt.title
 			}
 			row.Children(func() {
@@ -767,9 +1010,12 @@ func (a *app) modelPopover(c *ui.Context, s *session) {
 						row.Background(p.surface2)
 					}
 					if row.Clicked() {
-						a.setSessionModel(s, id)
-						a.showModel = false
-						a.pendingToast = "Model: " + mdl.Name
+						if err := a.setSessionModel(s, id); err != nil {
+							a.pendingToast = "Model: " + err.Error()
+						} else {
+							a.showModel = false
+							a.pendingToast = "Model: " + mdl.Name
+						}
 					}
 					row.Children(func() {
 						a.icon(c, "sparkles", 13, chooser(s.Model == id, p.accent2, p.text4))

@@ -3,6 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -18,10 +21,60 @@ const (
 type desktopTerminal struct {
 	term   *mygoterm.Terminal
 	cwd    string
+	shell  string
 	title  string
 	exited bool
 	code   int
 	token  int64
+}
+
+func defaultTerminalShell() string {
+	if runtime.GOOS == "windows" {
+		for _, name := range []string{"pwsh.exe", "powershell.exe", os.Getenv("COMSPEC"), "cmd.exe"} {
+			if name == "" {
+				continue
+			}
+			if path, err := exec.LookPath(name); err == nil {
+				return path
+			}
+		}
+		return "Terminal"
+	}
+	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
+		return shell
+	}
+	if runtime.GOOS == "darwin" {
+		return "/bin/zsh"
+	}
+	return "/bin/sh"
+}
+
+func (a *app) browserTerminalLabel(s *session) string {
+	if s != nil {
+		if state := a.terminals[s.ID]; state != nil {
+			if state.title != "" && state.title != "shell" {
+				return state.title
+			}
+			if state.shell != "" {
+				return state.shell
+			}
+		}
+	}
+	return defaultTerminalShell()
+}
+
+func (a *app) openBrowserTerminal(s *session) {
+	if s == nil {
+		return
+	}
+	if !s.browserTabs.TerminalOpen {
+		s.browserTabs.BrowserOpen = s.browserTabs.HasPage || s.browserTabs.Address != "" || s.browserTabs.View != nil
+	}
+	s.browserTabs.TerminalOpen = true
+	a.focusBrowserTerminal(s)
+	a.showChatOptions = false
+	a.setTerminalMode(s, terminalModeShell)
+	a.closeDock()
 }
 
 func (a *app) terminalMode(s *session) string {
@@ -82,7 +135,7 @@ func (a *app) ensureTerminal(s *session) (*desktopTerminal, error) {
 	key := s.ID
 	a.terminalSeq++
 	token := a.terminalSeq
-	state := &desktopTerminal{cwd: s.CWD, title: "shell", token: token}
+	state := &desktopTerminal{cwd: s.CWD, shell: defaultTerminalShell(), title: "shell", token: token}
 	term, err := mygoterm.New(mygoterm.Options{
 		Dir:              s.CWD,
 		ShellIntegration: true,
@@ -149,12 +202,12 @@ func (a *app) restartTerminal(s *session) {
 }
 
 func (a *app) closeTerminal(sessionID string) {
+	delete(a.terminalErrs, sessionID)
 	terminal := a.terminals[sessionID]
 	if terminal == nil {
 		return
 	}
 	delete(a.terminals, sessionID)
-	delete(a.terminalErrs, sessionID)
 	if terminal.term != nil {
 		_ = terminal.term.Close()
 	}

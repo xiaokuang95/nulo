@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -114,7 +115,10 @@ func (a *app) openMCPForm(s *session, name string) {
 		a.mcpFormTarget = target
 		a.mcpFormDescription = jsonStringField(entry, "description")
 		a.mcpFormCommand = jsonStringField(entry, "command")
-		a.mcpFormArgs = strings.Join(jsonStringList(entry["args"]), " ")
+		if args := jsonStringList(entry["args"]); len(args) > 0 {
+			data, _ := json.Marshal(args)
+			a.mcpFormArgs = string(data)
+		}
 		a.mcpFormURL = jsonStringField(entry, "url")
 		a.mcpFormEnabled = jsonBoolField(entry, "enabled", true)
 		a.mcpFormEnv = formatKeyValueMap(entry["env"], "=")
@@ -187,8 +191,8 @@ func (a *app) mcpFormDialog(c *ui.Context) {
 				a.formInput(c, &a.mcpFormDescription, "Description", "Project files and local tools")
 				a.formFieldLabel(c, "Command", "stdio server command")
 				a.formInput(c, &a.mcpFormCommand, "Command", "npx")
-				a.formFieldLabel(c, "Arguments", "space separated")
-				a.formInput(c, &a.mcpFormArgs, "Arguments", "-y @modelcontextprotocol/server-filesystem /tmp")
+				a.formFieldLabel(c, "Arguments", "JSON array or space separated")
+				a.formInput(c, &a.mcpFormArgs, "Arguments", `["-y", "@modelcontextprotocol/server-filesystem", "C:\\Project files"]`)
 				a.formFieldLabel(c, "URL", "streamable HTTP endpoint; leave empty for stdio")
 				a.formInput(c, &a.mcpFormURL, "URL", "https://example.com/mcp")
 				a.formFieldLabel(c, "Environment", "one KEY=VALUE per line")
@@ -216,11 +220,11 @@ func (a *app) mcpFormDialog(c *ui.Context) {
 						}
 					})
 				}
-				if a.mcpFormError != "" {
-					ui.Text(c, a.mcpFormError).FontSize(11).TextColor(p.bad)
-				}
 			})
 		})
+		if a.mcpFormError != "" {
+			ui.Text(c, a.mcpFormError).FontSize(11).TextColor(p.bad)
+		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			if !a.mcpFormAdd {
 				if a.dangerButton(c, "Delete").Clicked() {
@@ -287,6 +291,23 @@ func (a *app) finishMCPForm() {
 		a.mcpFormError = "set either command or URL"
 		return
 	}
+	args := strings.Fields(a.mcpFormArgs)
+	if command != "" && strings.HasPrefix(strings.TrimSpace(a.mcpFormArgs), "[") {
+		var values []any
+		if err := json.Unmarshal([]byte(a.mcpFormArgs), &values); err != nil {
+			a.mcpFormError = "Arguments: enter a valid JSON array of strings"
+			return
+		}
+		args = make([]string, 0, len(values))
+		for _, value := range values {
+			argument, ok := value.(string)
+			if !ok {
+				a.mcpFormError = "Arguments: enter a valid JSON array of strings"
+				return
+			}
+			args = append(args, argument)
+		}
+	}
 	env, err := parseKeyValueLines(a.mcpFormEnv, "=")
 	if err != nil {
 		a.mcpFormError = "Environment: " + err.Error()
@@ -328,7 +349,7 @@ func (a *app) finishMCPForm() {
 		}
 	} else {
 		entry["command"] = command
-		if args := strings.Fields(a.mcpFormArgs); len(args) > 0 {
+		if len(args) > 0 {
 			entry["args"] = args
 		} else {
 			delete(entry, "args")
@@ -382,7 +403,7 @@ func restoreConfigFile(path string, previous []byte, existed bool) {
 	_ = os.Remove(path)
 }
 
-func (a *app) deleteMCPServer(s *session, name string) error {
+func (a *app) deleteMCPServer(s *session, name string) (err error) {
 	if a == nil || a.host == nil || s == nil || !mcpNamePattern.MatchString(name) {
 		return errors.New("invalid MCP server")
 	}
@@ -392,12 +413,22 @@ func (a *app) deleteMCPServer(s *session, name string) error {
 	type snapshot struct {
 		path     string
 		previous []byte
-		existed  bool
 	}
 	var snapshots []snapshot
+	defer func() {
+		if err == nil {
+			return
+		}
+		for i := len(snapshots) - 1; i >= 0; i-- {
+			snap := snapshots[i]
+			if restoreErr := writeConfigFile(snap.path, snap.previous); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("restore %s: %w", snap.path, restoreErr))
+			}
+		}
+	}()
 	for _, target := range []string{"global", "project"} {
 		path := a.mcpPath(s, target)
-		root, servers, previous, existed, err := mcpServersFromFile(path)
+		root, servers, previous, _, err := mcpServersFromFile(path)
 		if err != nil {
 			return err
 		}
@@ -409,15 +440,12 @@ func (a *app) deleteMCPServer(s *session, name string) error {
 		if err := writeJSONObject(path, root); err != nil {
 			return err
 		}
-		snapshots = append(snapshots, snapshot{path: path, previous: previous, existed: existed})
+		snapshots = append(snapshots, snapshot{path: path, previous: previous})
 	}
 	if len(snapshots) == 0 {
 		return errors.New("MCP server not found")
 	}
 	if err := a.reloadConfig("MCP configuration reloaded"); err != nil {
-		for _, snap := range snapshots {
-			restoreConfigFile(snap.path, snap.previous, snap.existed)
-		}
 		return err
 	}
 	a.refreshCapabilities(s)

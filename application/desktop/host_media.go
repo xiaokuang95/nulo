@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"mime"
 	"net/http"
@@ -13,6 +14,20 @@ import (
 )
 
 const maxImageAttachmentBytes = 10 << 20
+
+type desktopUserInput struct {
+	Type        string   `json:"type"`
+	Text        string   `json:"text"`
+	Attachments []string `json:"attachments"`
+}
+
+func userMessagePresentation(m sdk.Message) (string, []string) {
+	var input desktopUserInput
+	if json.Unmarshal(m.Details, &input) == nil && input.Type == "desktop-input" {
+		return input.Text, append([]string(nil), input.Attachments...)
+	}
+	return m.ContentString(), nil
+}
 
 type hostAttachment struct {
 	Path  string

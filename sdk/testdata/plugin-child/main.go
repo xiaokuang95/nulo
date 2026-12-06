@@ -44,5 +44,7 @@ func init() {
 				}, nil
 			},
 		})
+		api.OnSessionStart(func(_ *sdk.Context, _ sdk.Event) (any, error) { return nil, nil })
+		api.OnSessionInfoChanged(func(_ *sdk.Context, _ sdk.Event) (any, error) { return nil, nil })
 	})
 }

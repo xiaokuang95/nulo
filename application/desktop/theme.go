@@ -81,26 +81,26 @@ var moss = palette{
 
 var paper = palette{
 	dark:       false,
-	bg:         ui.Hex("#faf9f5"),
-	bgElevated: ui.Hex("#f6f4ee"),
-	sidebar:    ui.Hex("#f3f1ea"),
-	panel:      ui.Hex("#fbfaf6"),
+	bg:         ui.Hex("#f6f8f9"),
+	bgElevated: ui.Hex("#f2f3f3"),
+	sidebar:    ui.Hex("#f6f8f9"),
+	panel:      ui.Hex("#ffffff"),
 	surface:    ui.Hex("#ffffff"),
-	surface2:   ui.Hex("#f4f2ec"),
-	surface3:   ui.Hex("#eae7de"),
-	hover:      ui.Hex("#eeece4"),
-	line:       ui.Hex("#e3dfd4"),
-	lineStrong: ui.Hex("#c9c3b5"),
+	surface2:   ui.Hex("#f5f5f5"),
+	surface3:   ui.Hex("#ebebeb"),
+	hover:      ui.Hex("#eeeeee"),
+	line:       ui.Hex("#e6e6e6"),
+	lineStrong: ui.Hex("#d8d8d8"),
 
-	text:  ui.Hex("#1b1b19"),
-	text2: ui.Hex("#3c3c38"),
-	text3: ui.Hex("#5d5d56"),
-	text4: ui.Hex("#6b6b64"),
+	text:  ui.Hex("#1f1f1f"),
+	text2: ui.Hex("#424242"),
+	text3: ui.Hex("#686868"),
+	text4: ui.Hex("#808080"),
 
-	accent:       ui.Hex("#4f7a2f"),
-	accent2:      ui.Hex("#416826"),
-	accentSoft:   ui.RGBA(79, 122, 47, 0.10),
-	accentSofter: ui.RGBA(79, 122, 47, 0.05),
+	accent:       ui.Hex("#242424"),
+	accent2:      ui.Hex("#414141"),
+	accentSoft:   ui.RGBA(0, 0, 0, 0.055),
+	accentSofter: ui.RGBA(0, 0, 0, 0.03),
 	accentInk:    ui.Hex("#ffffff"),
 
 	warn:     ui.Hex("#8d6119"),
@@ -110,8 +110,8 @@ var paper = palette{
 	info:     ui.Hex("#33678f"),
 	violet:   ui.Hex("#6f4e88"),
 
-	codeBg:     ui.Hex("#f5f3ec"),
-	userBubble: ui.Hex("#f7f5ef"),
+	codeBg:     ui.Hex("#f8f8f8"),
+	userBubble: ui.Hex("#f4f4f4"),
 }
 
 func (p palette) theme() *ui.Theme {

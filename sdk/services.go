@@ -25,9 +25,12 @@ type CreateAgentSessionServicesOptions struct {
 	// plugin.json manifests. Settings "extensions", <agentDir>/plugins and the
 	// trusted project .nulo/plugins are loaded too.
 	PluginPaths []string
-	NoPlugins   bool
-	PluginUI    *PluginUI
-	PluginMode  string
+	// DisabledPluginPaths excludes matching files and directory descendants
+	// before loading. Relative paths resolve against CWD; symlinks are resolved.
+	DisabledPluginPaths []string
+	NoPlugins           bool
+	PluginUI            *PluginUI
+	PluginMode          string
 	// DisabledSkills removes matching skills from the model-facing skill list.
 	// Hosts persist their own enable switches and pass the disabled names here.
 	DisabledSkills []string
@@ -42,18 +45,19 @@ type CreateAgentSessionServicesOptions struct {
 }
 
 type AgentSessionServices struct {
-	CWD             string
-	AgentDir        string
-	InMemory        bool
-	ProjectTrusted  bool
-	NoContextFiles  bool
-	StreamFn        ai.StreamFn
-	Sessions        *session.Manager
-	SettingsManager *SettingsManager
-	PluginPaths     []string
-	NoPlugins       bool
-	DisabledSkills  map[string]bool
-	Registry        *Registry
+	CWD                 string
+	AgentDir            string
+	InMemory            bool
+	ProjectTrusted      bool
+	NoContextFiles      bool
+	StreamFn            ai.StreamFn
+	Sessions            *session.Manager
+	SettingsManager     *SettingsManager
+	PluginPaths         []string
+	DisabledPluginPaths []string
+	NoPlugins           bool
+	DisabledSkills      map[string]bool
+	Registry            *Registry
 
 	plugins       *plugin.Host
 	pluginOnce    sync.Once
@@ -102,24 +106,25 @@ func CreateAgentSessionServices(opt CreateAgentSessionServicesOptions) (*AgentSe
 		settingsManager = settingspkg.NewWithOptions(cwd, agentDir, settingspkg.Options{ProjectTrusted: &trusted})
 	}
 	s := &AgentSessionServices{
-		CWD:              cwd,
-		AgentDir:         agentDir,
-		InMemory:         opt.InMemory,
-		ProjectTrusted:   opt.ProjectTrusted,
-		NoContextFiles:   opt.NoContextFiles,
-		StreamFn:         opt.StreamFn,
-		Sessions:         opt.SessionManager,
-		SettingsManager:  settingsManager,
-		PluginPaths:      append([]string(nil), opt.PluginPaths...),
-		NoPlugins:        opt.NoPlugins,
-		pluginMode:       opt.PluginMode,
-		uiBridge:         opt.PluginUI,
-		DisabledSkills:   disabledSkillSet(opt.DisabledSkills),
-		dynamicProviders: ai.Providers{},
-		pluginMCP:        map[string]mcp.ServerConfig{},
-		virtualModels:    map[string]map[string]any{},
-		busSubscribers:   map[string][]func(any){},
-		pluginFlags:      map[string]any{},
+		CWD:                 cwd,
+		AgentDir:            agentDir,
+		InMemory:            opt.InMemory,
+		ProjectTrusted:      opt.ProjectTrusted,
+		NoContextFiles:      opt.NoContextFiles,
+		StreamFn:            opt.StreamFn,
+		Sessions:            opt.SessionManager,
+		SettingsManager:     settingsManager,
+		PluginPaths:         append([]string(nil), opt.PluginPaths...),
+		DisabledPluginPaths: canonicalPluginPaths(cwd, opt.DisabledPluginPaths),
+		NoPlugins:           opt.NoPlugins,
+		pluginMode:          opt.PluginMode,
+		uiBridge:            opt.PluginUI,
+		DisabledSkills:      disabledSkillSet(opt.DisabledSkills),
+		dynamicProviders:    ai.Providers{},
+		pluginMCP:           map[string]mcp.ServerConfig{},
+		virtualModels:       map[string]map[string]any{},
+		busSubscribers:      map[string][]func(any){},
+		pluginFlags:         map[string]any{},
 	}
 	if s.pluginMode == "" {
 		s.pluginMode = "print"

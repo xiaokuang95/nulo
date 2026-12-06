@@ -298,8 +298,9 @@ func (c Compat) Override(other Compat) Compat {
 }
 
 type Message struct {
-	Role      string `json:"role"`
-	Timestamp int64  `json:"timestamp"`
+	Role          string `json:"role"`
+	Timestamp     int64  `json:"timestamp"`
+	DeliveryToken string `json:"deliveryToken,omitempty"`
 
 	Content      json.RawMessage    `json:"content,omitempty"`
 	Sections     map[string]*string `json:"sections,omitempty"`
@@ -321,9 +322,10 @@ type Message struct {
 
 	// Projected custom_message entries (role "custom") carry their type and
 	// whether the host should render them.
-	CustomType string          `json:"customType,omitempty"`
-	Display    bool            `json:"display,omitempty"`
-	Details    json.RawMessage `json:"details,omitempty"`
+	CustomType string `json:"customType,omitempty"`
+	Display    bool   `json:"display,omitempty"`
+	// Details carries custom-message data or host metadata on a user entry.
+	Details json.RawMessage `json:"details,omitempty"`
 
 	// Bash execution messages (role "bashExecution") persist a user shell
 	// invocation as Pi does. Other roles leave these empty.

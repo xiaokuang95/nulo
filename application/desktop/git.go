@@ -42,26 +42,29 @@ func (a *app) requestChanges(s *session) {
 			if cur == nil || cur.CWD != cwd {
 				return
 			}
-			reviewed := map[string]bool{}
-			notes := map[string]string{}
-			comments := map[string][]reviewComment{}
-			if cur.Changes != nil {
+			previous := map[string]changeFile{}
+			if cur.Changes != nil && cur.Changes.CWD == cwd {
 				for _, file := range cur.Changes.Files {
-					reviewed[file.Path] = file.Reviewed
-					notes[file.Path] = file.Note
-					if len(file.Comments) > 0 {
-						comments[file.Path] = append([]reviewComment(nil), file.Comments...)
-					}
+					previous[file.Path] = file
 				}
 			}
 			if changes != nil {
 				for i := range changes.Files {
-					changes.Files[i].Reviewed = reviewed[changes.Files[i].Path]
-					changes.Files[i].Note = notes[changes.Files[i].Path]
-					changes.Files[i].Comments = comments[changes.Files[i].Path]
+					file := &changes.Files[i]
+					old := previous[file.Path]
+					file.Note = old.Note
+					file.Expanded = old.Expanded
+					if file.DiffError == "" {
+						file.reviewKey = changeReviewKey(*file)
+					}
+					if file.reviewKey != "" && file.reviewKey == old.reviewKey {
+						file.Reviewed = old.Reviewed
+						file.Comments = old.Comments
+					}
 				}
 			}
 			cur.Changes = changes
+			a.scheduleSessionRecovery()
 		}
 		if h.sync || a.win == nil {
 			apply()
@@ -80,7 +83,7 @@ func gitChanges(cwd string) (*changeSet, error) {
 	if cwd == "" || !isGitRepo(cwd) {
 		return nil, nil
 	}
-	raw, err := gitOutput(cwd, "status", "--porcelain=v1", "-z")
+	raw, err := gitOutput(cwd, "status", "--porcelain=v1", "--untracked-files=all", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -112,11 +115,8 @@ func gitChanges(cwd string) (*changeSet, error) {
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
-	set := &changeSet{}
+	set := &changeSet{CWD: cwd}
 	for _, path := range paths {
-		if len(set.Files) >= 60 {
-			break
-		}
 		status := statuses[path]
 		item := changeFile{Path: path, Status: status, Language: languageFor(path), Staged: cached[path]}
 		if stat, ok := numstat[path]; ok {
@@ -124,15 +124,18 @@ func gitChanges(cwd string) (*changeSet, error) {
 		} else if status == "A" {
 			item.Add = countLines(filepath.Join(cwd, path))
 		}
-		diff, _ := fileDiff(cwd, path, status)
+		diff, err := fileDiff(cwd, path, status)
 		item.Diff = diff
+		if err != nil {
+			item.DiffError = err.Error()
+		}
 		set.Files = append(set.Files, item)
 	}
 	if len(set.Files) == 0 {
 		return nil, nil
 	}
-	unstaged, _ := gitOutput(cwd, "diff", "--name-only")
-	set.Staged = len(cached) > 0 && len(bytes.TrimSpace(unstaged)) == 0
+	unstaged, err := gitOutput(cwd, "diff", "--name-only")
+	set.Staged = err == nil && len(cached) == len(set.Files) && len(bytes.TrimSpace(unstaged)) == 0
 	return set, nil
 }
 
@@ -161,7 +164,7 @@ func parseGitStatus(raw []byte) map[string]string {
 			continue
 		}
 		code := entry[:2]
-		path := strings.TrimSpace(entry[3:])
+		path := entry[3:]
 		if path == "" {
 			continue
 		}
@@ -186,10 +189,10 @@ func parseGitStatus(raw []byte) map[string]string {
 func fileDiff(cwd, path, status string) ([]string, error) {
 	var out []byte
 	var err error
-	if status == "A" && !tracked(cwd, path) {
-		out, err = gitOutputAllowOne(cwd, "diff", "--no-index", "--", os.DevNull, path)
+	if status == "A" && !trackedInHEAD(cwd, path) {
+		out, err = gitOutputAllowOne(cwd, "diff", "--binary", "--no-ext-diff", "--no-index", "--", os.DevNull, path)
 	} else {
-		out, err = gitOutput(cwd, "diff", "HEAD", "--", path)
+		out, err = gitOutput(cwd, "diff", "--binary", "--no-ext-diff", "HEAD", "--", path)
 	}
 	if err != nil {
 		return nil, err
@@ -197,9 +200,6 @@ func fileDiff(cwd, path, status string) ([]string, error) {
 	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 	if len(lines) == 1 && lines[0] == "" {
 		return nil, nil
-	}
-	if len(lines) > 400 {
-		lines = append(lines[:400], "… diff truncated")
 	}
 	return lines, nil
 }

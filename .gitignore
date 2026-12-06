@@ -5,3 +5,5 @@ dist/
 *.out
 coverage.*
 .DS_Store
+.tmp-shots
+.pi

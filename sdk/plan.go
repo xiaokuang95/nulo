@@ -126,18 +126,21 @@ func (s *Session) planTool() agent.AgentTool {
 		},
 		Label: "Plan",
 		Execute: func(_ context.Context, _ string, args map[string]any) (agent.ToolResult, error) {
-			plan := Plan{Title: stringArg(args, "title"), Next: stringArg(args, "next")}
-			rawSteps, _ := args["steps"].([]any)
-			for _, raw := range rawSteps {
-				stepMap, _ := raw.(map[string]any)
-				if stepMap == nil {
-					continue
+			data, err := json.Marshal(args)
+			if err != nil {
+				return agent.ToolResult{}, fmt.Errorf("invalid plan arguments: %w", err)
+			}
+			var plan Plan
+			if err := json.Unmarshal(data, &plan); err != nil {
+				return agent.ToolResult{}, fmt.Errorf("invalid plan arguments: %w", err)
+			}
+			if plan.Steps == nil {
+				return agent.ToolResult{}, fmt.Errorf("steps must be an array; use [] to clear the plan")
+			}
+			for i, step := range plan.Steps {
+				if strings.TrimSpace(step.Title) == "" {
+					return agent.ToolResult{}, fmt.Errorf("steps[%d].title must be a non-empty string", i)
 				}
-				plan.Steps = append(plan.Steps, PlanStep{
-					Title:  stringArg(stepMap, "title"),
-					Detail: stringArg(stepMap, "detail"),
-					Status: stringArg(stepMap, "status"),
-				})
 			}
 			if err := s.SetPlan(plan); err != nil {
 				return agent.ToolResult{}, err

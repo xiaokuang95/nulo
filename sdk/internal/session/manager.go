@@ -28,6 +28,11 @@ type Manager struct {
 	flushed    bool
 }
 
+type leafSelection struct {
+	Type   string  `json:"type"`
+	LeafID *string `json:"leafId"`
+}
+
 func InMemory(cwd string) *Manager {
 	return newManager(cwd, "", false, "")
 }
@@ -46,6 +51,8 @@ func Open(path string) (*Manager, error) {
 	}
 	var header Header
 	var entries []Entry
+	var leafID string
+	seen := map[string]bool{}
 	for _, raw := range records {
 		if header.Type == "" {
 			var probe struct {
@@ -66,7 +73,18 @@ func Open(path string) (*Manager, error) {
 		if e.Type == "session" {
 			continue
 		}
+		if e.Type == "leaf" {
+			var selection leafSelection
+			if json.Unmarshal(raw, &selection) == nil && selection.LeafID != nil && (*selection.LeafID == "" || seen[*selection.LeafID]) {
+				leafID = *selection.LeafID
+			}
+			continue
+		}
 		entries = append(entries, e)
+		if e.ID != "" {
+			seen[e.ID] = true
+			leafID = e.ID
+		}
 	}
 	if header.Type == "" {
 		return nil, fmt.Errorf("empty session file: %s", path)
@@ -79,13 +97,8 @@ func Open(path string) (*Manager, error) {
 		file:       path,
 		header:     header,
 		entries:    entries,
+		leafID:     leafID,
 		flushed:    true,
-	}
-	for i := len(entries) - 1; i >= 0; i-- {
-		if entries[i].ID != "" {
-			m.leafID = entries[i].ID
-			break
-		}
 	}
 	if !terminated {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -265,6 +278,48 @@ func (m *Manager) Entries() []Entry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]Entry(nil), m.entries...)
+}
+
+// HasDeliveryToken checks persisted conversation entries, not in-memory
+// mutations: an append that failed to reach disk is not considered delivered.
+func (m *Manager) HasDeliveryToken(token string) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+	if m.persist && m.file != "" {
+		records, _, err := readSessionRecords(m.file)
+		if os.IsNotExist(err) {
+			parentInfo, parentErr := os.Stat(filepath.Dir(m.file))
+			if parentErr == nil && parentInfo.IsDir() {
+				return false, nil
+			}
+			if parentErr != nil && os.IsNotExist(parentErr) {
+				return false, nil
+			}
+			if parentErr != nil {
+				return false, parentErr
+			}
+			return false, err
+		}
+		if err != nil {
+			return false, err
+		}
+		for _, raw := range records {
+			var entry Entry
+			if json.Unmarshal(raw, &entry) == nil && entry.Type == "message" && entry.Message != nil && entry.Message.Role == "user" && entry.Message.DeliveryToken == token {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range m.entries {
+		if entry.Type == "message" && entry.Message != nil && entry.Message.Role == "user" && entry.Message.DeliveryToken == token {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (m *Manager) AppendMessage(msg ai.Message) (string, error) {
@@ -481,20 +536,41 @@ func textBlockContent(raw json.RawMessage) (json.RawMessage, error) {
 	return ai.EncodeContentBlocks([]ai.ContentBlock{{Type: "text", Text: text}}), nil
 }
 
+// SetLeaf persists navigation separately from tree entries, preserving every branch.
 func (m *Manager) SetLeaf(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if id == "" {
-		m.leafID = ""
+	if id == m.leafID {
 		return nil
 	}
-	for _, e := range m.entries {
-		if e.ID == id {
-			m.leafID = id
-			return nil
+	if id != "" {
+		found := false
+		for _, e := range m.entries {
+			if e.ID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("entry %s not found", id)
 		}
 	}
-	return fmt.Errorf("entry %s not found", id)
+	if m.persist && m.flushed && m.file != "" {
+		f, err := os.OpenFile(m.file, os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		err = encodeSessionLine(f, leafSelection{Type: "leaf", LeafID: &id})
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	m.leafID = id
+	return nil
 }
 
 func (m *Manager) Fork() (*Manager, error) {

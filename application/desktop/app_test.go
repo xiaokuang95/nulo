@@ -1,6 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -106,14 +111,91 @@ func TestNewSessionAndWelcome(t *testing.T) {
 	if err := tt.Click("New session"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.active().Welcome || !tt.HasText("What should we build?") {
-		t.Fatalf("welcome state missing: %q", tt.Texts())
+	if !a.active().Welcome || !tt.HasText("What should we build?") || !tt.HasText("New tab") || !tt.HasText("Message nulo") {
+		t.Fatalf("latest welcome workspace missing: %q", tt.Texts())
 	}
-	if err := tt.Click("Review uncommitted changes"); err != nil {
+	if !tt.HasText("This computer") || tt.HasText("What should we work on?") {
+		t.Fatalf("latest welcome context/layout mismatch: %q", tt.Texts())
+	}
+}
+
+func TestKeyboardNewChatFocusesComposerAfterOverlay(t *testing.T) {
+	for _, width := range []int{1280, 880} {
+		for _, overlay := range []struct {
+			name string
+			key  ui.Key
+		}{{"search", ui.KeyF}, {"palette", ui.KeyK}} {
+			t.Run(fmt.Sprintf("%s-width-%d", overlay.name, width), func(t *testing.T) {
+				a := newFixtureApp()
+				a.newSession()
+				tt := ui.NewTester(a.view, width, 820)
+				tt.SetTitleBar(ui.TitleBar{})
+				if err := tt.Click("Message nulo"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Type("first draft")
+				first := a.activeID
+				tt.Key(ui.Cmd, overlay.key)
+				tt.Key(0, ui.KeyEscape)
+				tt.Key(ui.Cmd, ui.KeyN)
+				if a.activeID == first {
+					t.Fatal("new chat was not created")
+				}
+				tt.Type("second draft")
+				if a.draft != "second draft" || a.shellStates[first].Draft != "first draft" {
+					t.Fatalf("keyboard focus/drafts: new=%q, first=%q", a.draft, a.shellStates[first].Draft)
+				}
+			})
+		}
+	}
+}
+
+func TestShortcutHintsMatchPlatform(t *testing.T) {
+	a, tt := newTester()
+	command, shifted := "Ctrl+N", "Ctrl+Shift+D"
+	if runtime.GOOS == "darwin" {
+		command, shifted = "⌘N", "⇧⌘D"
+	}
+	tt.Key(ui.Cmd, ui.KeyK)
+	if !tt.HasText(command) || !tt.HasText(shifted) {
+		t.Fatalf("palette shortcuts = %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	a.settingsTab = 4
+	a.openPage("settings")
+	tt.Frame()
+	if !tt.HasText(command) || !tt.HasText(shifted) {
+		t.Fatalf("settings shortcuts = %q", tt.Texts())
+	}
+	a.openPage("chat")
+	tt.Frame()
+	if err := tt.Click("Message nulo"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(a.draft, "Review the uncommitted changes") {
-		t.Errorf("suggestion did not fill composer: %q", a.draft)
+	tt.Type("/")
+	if !tt.HasText(shifted) {
+		t.Fatalf("slash shortcuts = %q", tt.Texts())
+	}
+}
+
+func TestNarrowDrawerEscapeDoesNotStopTurn(t *testing.T) {
+	for _, key := range []ui.Key{ui.KeyB, ui.KeyJ} {
+		a := newFixtureApp()
+		a.active().Status = "running"
+		tt := ui.NewTester(a.view, 880, 760)
+		tt.SetTitleBar(ui.TitleBar{})
+		tt.Key(ui.Cmd, key)
+		if !a.sidebarDrawer && !a.dockDrawer {
+			t.Fatalf("shortcut %v did not open a drawer", key)
+		}
+		tt.Key(0, ui.KeyEscape)
+		if a.sidebarDrawer || a.dockDrawer || a.active().Status != "running" {
+			t.Fatalf("Esc closed a drawer and stopped the turn: sidebar=%v dock=%v status=%s", a.sidebarDrawer, a.dockDrawer, a.active().Status)
+		}
+		tt.Key(0, ui.KeyEscape)
+		if a.active().Status != "paused" {
+			t.Fatal("Esc with no drawer did not stop the turn")
+		}
 	}
 }
 
@@ -140,7 +222,7 @@ func TestSettingsThemeSwitch(t *testing.T) {
 	if err := tt.Click("Appearance"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Paper"); err != nil {
+	if err := tt.Click("Neutral"); err != nil {
 		t.Fatal(err)
 	}
 	if !a.paper {
@@ -171,7 +253,7 @@ func TestNarrowSidebarDrawer(t *testing.T) {
 	a := newFixtureApp()
 	tt := ui.NewTester(a.view, 880, 760)
 	tt.SetTitleBar(ui.TitleBar{})
-	if err := tt.Click("Toggle sidebar · ⌘B"); err != nil {
+	if err := tt.Click(shortcutLabel("Toggle sidebar · ⌘B")); err != nil {
 		t.Fatal(err)
 	}
 	if !a.sidebarDrawer {
@@ -200,6 +282,86 @@ func TestSlashMenuOpensAndRunsPlan(t *testing.T) {
 	}
 	if a.dockTab != 1 || !a.dockOpen {
 		t.Errorf("slash /plan did not open plan: tab=%d open=%v", a.dockTab, a.dockOpen)
+	}
+}
+
+func TestSlashCommandsPreserveAttachmentsForNextMessage(t *testing.T) {
+	a, _ := newTester()
+	a.attachments = []string{"/tmp/notes.md"}
+
+	a.draft = "/model"
+	a.send(a.draft)
+	if !a.showModel || a.draft != "" || len(a.attachments) != 1 {
+		t.Fatalf("/model state: open=%v draft=%q attachments=%v", a.showModel, a.draft, a.attachments)
+	}
+
+	a.draft = "/context"
+	a.send(a.draft)
+	if a.dockTab != 3 || !a.dockOpen || a.draft != "" || len(a.attachments) != 1 {
+		t.Fatalf("/context state: tab=%d open=%v draft=%q attachments=%v", a.dockTab, a.dockOpen, a.draft, a.attachments)
+	}
+
+	a.draft = "Review the attachment"
+	a.send(a.draft)
+	messages := a.active().Messages
+	if len(a.attachments) != 0 || len(messages) < 2 || len(messages[len(messages)-2].Attachments) != 1 || messages[len(messages)-2].Attachments[0] != "/tmp/notes.md" {
+		t.Fatalf("ordinary message did not consume the retained attachment: tray=%v messages=%+v", a.attachments, messages)
+	}
+
+	a.attachments = []string{"/tmp/cleared.md"}
+	a.draft = "/clear"
+	a.send(a.draft)
+	if len(a.active().Messages) != 0 || len(a.attachments) != 0 {
+		t.Fatalf("/clear did not clear the mock thread and attachment tray: messages=%d attachments=%v", len(a.active().Messages), a.attachments)
+	}
+}
+
+func TestSlashCommandRecoverySavesClearedDraftAndRetainedAttachments(t *testing.T) {
+	agentDir := t.TempDir()
+	s := &session{ID: "s1", Path: filepath.Join(t.TempDir(), "session.jsonl"), CWD: t.TempDir(), Real: true}
+	attachment := filepath.Join(t.TempDir(), "notes.png")
+	a := &app{
+		host:        &desktopHost{agentDir: agentDir},
+		sessions:    []*session{s},
+		activeID:    s.ID,
+		draft:       "/model",
+		attachments: []string{attachment},
+	}
+
+	a.send(a.draft)
+
+	data, err := os.ReadFile(desktopSessionRecoveryPath(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved desktopSessionRecovery
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	shell := saved.Sessions[s.ID].Shell
+	if shell.Draft != "" || len(shell.Attachments) != 1 || shell.Attachments[0] != attachment {
+		t.Fatalf("recovered composer state = %+v, want cleared command and retained attachment", shell)
+	}
+}
+
+func TestUnrecognizedSlashSendFailurePreservesDraftAndAttachments(t *testing.T) {
+	a, _ := newTester()
+	s := a.active()
+	s.Real = true
+	a.host = &desktopHost{}
+	a.draft = "/not-a-command"
+	a.attachments = []string{filepath.Join(t.TempDir(), "missing.png")}
+
+	a.send(a.draft)
+
+	if a.draft != "/not-a-command" {
+		t.Fatalf("failed send lost draft: %q", a.draft)
+	}
+	if len(a.attachments) != 1 {
+		t.Fatalf("failed send lost attachments: %v", a.attachments)
+	}
+	if !strings.HasPrefix(a.pendingToast, "Send failed:") {
+		t.Fatalf("send failure not reported: %q", a.pendingToast)
 	}
 }
 
@@ -240,7 +402,7 @@ func TestComposerSendsMessage(t *testing.T) {
 func TestPaletteKeyboardRunsAction(t *testing.T) {
 	a, tt := newTester()
 	tt.Key(ui.Cmd, ui.KeyK)
-	tt.Type("paper")
+	tt.Type("neutral")
 	tt.Key(0, ui.KeyEnter)
 	if !a.paper {
 		t.Errorf("command palette did not switch to paper")
@@ -347,7 +509,10 @@ func TestStopRunningSession(t *testing.T) {
 func TestRewindRemovesLastTurn(t *testing.T) {
 	a, tt := newTester()
 	before := len(a.active().Messages)
-	if err := tt.Click("Rewind to checkpoint"); err != nil {
+	if err := tt.Click("Session actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Rewind to checkpoint"); err != nil {
 		t.Fatal(err)
 	}
 	if !a.rewindOpen || !tt.HasText("Rewind to checkpoint") {
@@ -391,8 +556,9 @@ func TestRenameSessionFromMenu(t *testing.T) {
 
 func TestAttachmentDropAndSend(t *testing.T) {
 	a, tt := newTester()
-	if !tt.DropFiles(650, 850, "/tmp/notes.md") {
-		t.Fatalf("drop not accepted")
+	composer, ok := tt.Find("Message nulo")
+	if !ok || !tt.DropFiles(composer.X+composer.W/2, composer.Y+composer.H/2, "/tmp/notes.md") {
+		t.Fatalf("drop not accepted at composer: %+v", composer)
 	}
 	if len(a.attachments) != 1 || a.attachments[0] != "/tmp/notes.md" {
 		t.Fatalf("attachments = %v", a.attachments)
@@ -455,7 +621,7 @@ func TestForkFromSessionMenu(t *testing.T) {
 
 func TestSidebarToggle(t *testing.T) {
 	a, tt := newTester()
-	if err := tt.Click("Toggle sidebar · ⌘B"); err != nil {
+	if err := tt.Click(shortcutLabel("Toggle sidebar · ⌘B")); err != nil {
 		t.Fatal(err)
 	}
 	if a.sidebarOpen {
@@ -465,7 +631,7 @@ func TestSidebarToggle(t *testing.T) {
 	if tt.HasText("New session") {
 		t.Errorf("sidebar still rendered after collapse")
 	}
-	if err := tt.Click("Toggle sidebar · ⌘B"); err != nil {
+	if err := tt.Click(shortcutLabel("Toggle sidebar · ⌘B")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -474,19 +640,21 @@ func TestSidebarToggle(t *testing.T) {
 	}
 }
 
-func TestCollapseProjectGroup(t *testing.T) {
-	_, tt := newTester()
-	if err := tt.Click("NULO"); err != nil {
+func TestProjectChatGroupCanCollapseOnProjectsPage(t *testing.T) {
+	a, tt := newTester()
+	a.openPage("projects")
+	tt.Frame()
+	if err := tt.Click("Collapse project NULO"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.HasText("Provider & model settings hierarchy") {
-		t.Errorf("NULO sessions still visible after collapse")
+	if _, visible := tt.Find("Continue Provider & model settings hierarchy"); visible {
+		t.Fatal("collapsed project still shows its chats")
 	}
-	if err := tt.Click("NULO"); err != nil {
+	if err := tt.Click("Expand project NULO"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("Provider & model settings hierarchy") {
-		t.Errorf("NULO sessions did not return")
+	if _, visible := tt.Find("Continue Provider & model settings hierarchy"); !visible {
+		t.Fatal("expanded project did not restore its chats")
 	}
 }
 
@@ -494,13 +662,13 @@ func TestSidebarDrawerToggleAtNarrowWidth(t *testing.T) {
 	a := newFixtureApp()
 	tt := ui.NewTester(a.view, 880, 760)
 	tt.SetTitleBar(ui.TitleBar{})
-	if err := tt.Click("Toggle sidebar · ⌘B"); err != nil {
+	if err := tt.Click(shortcutLabel("Toggle sidebar · ⌘B")); err != nil {
 		t.Fatal(err)
 	}
 	if !a.sidebarDrawer {
 		t.Fatalf("sidebar drawer did not open")
 	}
-	if err := tt.Click("Toggle sidebar · ⌘B"); err != nil {
+	if err := tt.Click(shortcutLabel("Toggle sidebar · ⌘B")); err != nil {
 		t.Fatal(err)
 	}
 	if a.sidebarDrawer {
@@ -516,7 +684,7 @@ func TestDrawerBackdropClose(t *testing.T) {
 	a := newFixtureApp()
 	tt := ui.NewTester(a.view, 880, 760)
 	tt.SetTitleBar(ui.TitleBar{})
-	if err := tt.Click("Toggle sidebar · ⌘B"); err != nil {
+	if err := tt.Click(shortcutLabel("Toggle sidebar · ⌘B")); err != nil {
 		t.Fatal(err)
 	}
 	tt.ClickAt(600, 300)
@@ -529,13 +697,13 @@ func TestDockDrawerToggleAtNarrowWidth(t *testing.T) {
 	a := newFixtureApp()
 	tt := ui.NewTester(a.view, 1000, 800)
 	tt.SetTitleBar(ui.TitleBar{})
-	if err := tt.Click("Toggle right panel · ⌘J"); err != nil {
+	if err := tt.Click(shortcutLabel("Toggle right panel · ⌘J")); err != nil {
 		t.Fatal(err)
 	}
 	if !a.dockDrawer {
 		t.Fatalf("dock drawer did not open")
 	}
-	if err := tt.Click("Toggle right panel · ⌘J"); err != nil {
+	if err := tt.Click(shortcutLabel("Toggle right panel · ⌘J")); err != nil {
 		t.Fatal(err)
 	}
 	if a.dockDrawer {
@@ -543,37 +711,38 @@ func TestDockDrawerToggleAtNarrowWidth(t *testing.T) {
 	}
 }
 
-func TestCollapseProjectGroupUnderFilters(t *testing.T) {
+func TestRecentChatListKeepsFilterAndPinOrdering(t *testing.T) {
 	a, tt := newTester()
+	if !tt.HasText("Recents") || !tt.HasText("Compaction drops tool results") {
+		t.Fatalf("recent chat list missing: %q", tt.Texts())
+	}
+	if !tt.HasText("NULO") || !tt.HasText("PI-LAB") {
+		t.Fatalf("project section missing: %q", tt.Texts())
+	}
+	if err := tt.Click("Search chats"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Active"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("NULO"); err != nil {
+	if !tt.HasText("Compaction drops tool results") {
+		t.Fatalf("filter hid active session: %q", tt.Texts())
+	}
+	if err := tt.Click("All"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.collapsedGroups["nulo"] {
-		t.Fatalf("NULO did not collapse under Active")
-	}
-	if tt.HasText("Compaction drops tool results") {
-		t.Errorf("Active sessions still visible in collapsed NULO")
-	}
-	if err := tt.Click("Review"); err != nil {
-		t.Fatal(err)
-	}
-	if !a.collapsedGroups["nulo"] {
-		t.Errorf("collapse did not persist into Review")
-	}
-	if err := tt.Click("NULO"); err != nil {
-		t.Fatal(err)
-	}
-	if a.collapsedGroups["nulo"] {
-		t.Errorf("NULO did not expand under Review")
+	a.pinSession(a.sessionByID("s2"), true)
+	chats := a.visibleSessions()
+	if len(chats) == 0 || chats[0].ID != "s2" {
+		t.Fatalf("pin did not sort chat to top: %+v", chats)
 	}
 }
 
 func TestNewSessionInProject(t *testing.T) {
 	a, tt := newTester()
-	if err := tt.Click("New session in DOTFILES"); err != nil {
+	a.openPage("projects")
+	tt.Frame()
+	if err := tt.Click("New chat in DOTFILES"); err != nil {
 		t.Fatal(err)
 	}
 	s := a.active()
@@ -584,16 +753,18 @@ func TestNewSessionInProject(t *testing.T) {
 		t.Errorf("welcome=%v id=%q", s.Welcome, s.ID)
 	}
 	if !tt.HasText("What should we build?") {
-		t.Errorf("welcome screen missing")
+		t.Errorf("latest welcome workspace missing")
 	}
-	if !tt.HasText("DOTFILES DESKTOP") || !tt.HasText("dotfiles / main") {
-		t.Errorf("welcome did not follow the project: %q", tt.Texts())
+	if !tt.HasText("This computer") || !tt.HasText("Message nulo") {
+		t.Errorf("new-chat context did not render for the selected project: %q", tt.Texts())
 	}
 }
 
 func TestNewSessionInPiLabUsesProjectBranch(t *testing.T) {
 	a, tt := newTester()
-	if err := tt.Click("New session in PI-LAB"); err != nil {
+	a.openPage("projects")
+	tt.Frame()
+	if err := tt.Click("New chat in PI-LAB"); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.active().Branch; got != "experiment/codemode" {
@@ -616,10 +787,15 @@ func TestTopNewSessionFollowsActiveProject(t *testing.T) {
 
 func TestProjectNewExpandsGroupAndClearsFilters(t *testing.T) {
 	a, tt := newTester()
+	if err := tt.Click("Search chats"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Review"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("New session in NULO"); err != nil {
+	a.openPage("projects")
+	tt.Frame()
+	if err := tt.Click("New chat in NULO"); err != nil {
 		t.Fatal(err)
 	}
 	if a.filter != 0 || a.search != "" {
@@ -815,7 +991,11 @@ func TestRewindDialogShowsFileSnapshot(t *testing.T) {
 	}}
 	a.rewindIndex = 0
 	a.rewindRestoreFiles = true
+	a.rewindError = "thread rewound; file restore failed after 0 file(s): HEAD moved"
 	tt.Frame()
+	if !tt.HasText(a.rewindError) {
+		t.Fatalf("restore error missing: %q", tt.Texts())
+	}
 	if !tt.HasText("Restore 3 changed file(s) from this checkpoint") {
 		t.Fatalf("snapshot option missing: %q", tt.Texts())
 	}

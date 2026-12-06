@@ -248,6 +248,11 @@ func (h *desktopHost) mergeWorktree(a *app, s *session) error {
 	if root == "" {
 		return errors.New("worktree has no repository root")
 	}
+	if out, err := gitOutput(record.Path, "status", "--porcelain", "--untracked-files=all"); err != nil {
+		return err
+	} else if strings.TrimSpace(string(out)) != "" {
+		return errors.New("commit or discard the worktree changes before merging; only committed changes can be merged")
+	}
 	if out, err := gitOutput(root, "status", "--porcelain"); err != nil {
 		return err
 	} else if strings.TrimSpace(string(out)) != "" {
@@ -294,40 +299,8 @@ func (h *desktopHost) removeWorktree(a *app, s *session) error {
 			return err
 		}
 	}
-	root := record.Root
-	if root == "" {
-		root = s.BaseCWD
-	}
-	if root == "" {
-		return errors.New("worktree has no repository root")
-	}
-	if record.Path != "" && fileExists(record.Path) {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "git", "-C", root, "worktree", "remove", "--force", record.Path)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			message := strings.TrimSpace(string(out))
-			if message == "" {
-				message = err.Error()
-			}
-			return fmt.Errorf("git worktree remove: %s", message)
-		}
-	}
-	if record.Branch != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "git", "-C", root, "branch", "-D", record.Branch)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			message := strings.TrimSpace(string(out))
-			if message == "" {
-				message = err.Error()
-			}
-			return fmt.Errorf("git branch -D: %s", message)
-		}
-	}
-	h.forgetWorktree(s.ID)
-	if err := h.saveWorktrees(); err != nil {
-		return fmt.Errorf("save worktree state: %w", err)
+	if err := h.deleteWorktreeFiles(s); err != nil {
+		return err
 	}
 	if a != nil {
 		a.addHostNotice(s, "Removed worktree "+record.Path)
@@ -413,6 +386,14 @@ func (h *desktopHost) switchEnvironment(a *app, s *session, env string) error {
 			return nil
 		}
 	}
+	h.mu.Lock()
+	e := h.engines[s.ID]
+	hasQueuedPrompts := len(h.recoveredPrompts[s.ID]) > 0 || (e != nil && len(e.prompts) > 0)
+	sending := e != nil && e.sending
+	h.mu.Unlock()
+	if hasQueuedPrompts || sending {
+		return errors.New("resume, edit, or remove queued messages, or stop the current turn, before switching environments")
+	}
 	base := strings.TrimSpace(s.BaseCWD)
 	if base == "" {
 		base = strings.TrimSpace(s.CWD)
@@ -436,111 +417,70 @@ func (h *desktopHost) switchEnvironment(a *app, s *session, env string) error {
 		return fmt.Errorf("workspace is unavailable: %s", targetCWD)
 	}
 
-	oldCWD, oldEnv, oldWorktree, oldBranch, oldBase, oldOrigin := s.CWD, s.Env, s.Worktree, s.Branch, s.BaseCWD, s.OriginCWD
-	oldID, oldPath := s.ID, s.Path
-	e := h.engine(s)
+	oldID := s.ID
+	e = h.engine(s)
 	hadEngine := e != nil
-	unsaved := hadEngine && e.sess != nil && countRealMessages(e.sess.Messages()) == 0 && !fileExists(oldPath)
-	if hadEngine {
-		h.dropEngine(s)
-	}
+	unsaved := hadEngine && e.sess != nil && countRealMessages(e.sess.Messages()) == 0 && !fileExists(s.Path)
+	createSession := unsaved || (!hadEngine && !fileExists(s.Path))
+	target := *s
+	target.CWD, target.BaseCWD, target.Env = targetCWD, base, env
+	target.Worktree, target.Branch = targetName, targetBranch
 
-	s.CWD = targetCWD
-	s.BaseCWD = base
-	s.Env = env
-	s.Worktree = targetName
-	s.Branch = targetBranch
-
-	newEngine := (*sessionEngine)(nil)
+	var newEngine *sessionEngine
 	var switchErr error
-	switch {
-	case unsaved:
+	if createSession {
 		newEngine, switchErr = h.newEngineFor(targetCWD, s.Model, s.Thinking)
-		if switchErr == nil {
-			s.ID = newEngine.id
-			s.Path = newEngine.path
-			s.OriginCWD = targetCWD
-			h.addEngine(a, s, newEngine)
-		}
-	case hadEngine:
-		newEngine, switchErr = h.ensureEngine(a, s)
-	case !fileExists(s.Path):
-		newEngine, switchErr = h.newEngineFor(targetCWD, s.Model, s.Thinking)
-		if switchErr == nil {
-			s.ID = newEngine.id
-			s.Path = newEngine.path
-			s.OriginCWD = targetCWD
-			h.addEngine(a, s, newEngine)
-		}
+		target.OriginCWD = targetCWD
+	} else if hadEngine {
+		newEngine, switchErr = h.resumeEngineFor(&target)
 	}
 	if switchErr != nil {
-		s.CWD, s.Env, s.Worktree, s.Branch, s.BaseCWD, s.OriginCWD = oldCWD, oldEnv, oldWorktree, oldBranch, oldBase, oldOrigin
-		s.ID, s.Path = oldID, oldPath
-		if hadEngine {
-			if fileExists(oldPath) {
-				_, _ = h.ensureEngine(a, s)
-			} else if restored, err := h.newEngineFor(oldCWD, s.Model, s.Thinking); err == nil {
-				s.ID, s.Path = restored.id, restored.path
-				h.addEngine(a, s, restored)
-				if a != nil && a.activeID == oldID {
-					a.activeID = s.ID
-				}
-			}
-		}
-		if env == "Worktree" && record.Path != "" {
-			if oldID != s.ID {
-				delete(h.worktrees, oldID)
-			}
-			record.SessionID = s.ID
-			record.Active = false
-			h.rememberWorktree(record)
-			_ = h.saveWorktrees()
-		}
 		return fmt.Errorf("switch environment: %w", switchErr)
 	}
 	if newEngine != nil {
-		s.ID = newEngine.id
-		s.Path = newEngine.path
+		target.ID, target.Path = newEngine.id, newEngine.path
+	}
+
+	records := make(map[string]worktreeRecord, len(h.worktrees))
+	for id, existing := range h.worktrees {
+		records[id] = existing
+	}
+	if env != "Worktree" {
+		record = records[oldID]
+	}
+	if record.Path != "" {
+		delete(records, oldID)
+		record.SessionID, record.Active = target.ID, env == "Worktree"
+		records[target.ID] = record
+	}
+	if err := saveWorktreeIndex(h.agentDir, records); err != nil {
+		if newEngine != nil {
+			newEngine.sess.Dispose()
+		}
+		return fmt.Errorf("save worktree state: %w", err)
+	}
+
+	if hadEngine {
+		h.dropEngine(s)
+	}
+	*s = target
+	h.worktrees = records
+	if newEngine != nil {
+		h.addEngine(a, s, newEngine)
 		if a != nil {
+			if !createSession {
+				h.hydrate(a, s, newEngine.sess)
+			}
 			a.syncSessionMeta(s, newEngine.sess)
 			a.updateRealUsage(s, newEngine.sess)
 		}
 	}
 	s.Updated = "now"
 	s.Modified = time.Now().UnixMilli()
-
-	if env == "Worktree" {
-		if oldID != s.ID {
-			delete(h.worktrees, oldID)
-		}
-		record.SessionID = s.ID
-		record.Active = true
-		h.rememberWorktree(record)
-	} else {
-		if existing, ok := h.worktreeFor(oldID); ok {
-			existing.Active = false
-			if oldID != s.ID {
-				delete(h.worktrees, oldID)
-			}
-			existing.SessionID = s.ID
-			h.worktrees[s.ID] = existing
-		}
-		if oldID != s.ID {
-			if existing, ok := h.worktreeFor(s.ID); ok {
-				existing.Active = false
-				h.worktrees[s.ID] = existing
-			}
-		}
-	}
-	if err := h.saveWorktrees(); err != nil && a != nil {
-		a.addHostNotice(s, "Could not save worktree state: "+err.Error())
-	}
-	if a != nil && s.ID != oldID {
-		if a.activeID == oldID {
-			a.activeID = s.ID
-		}
-	}
 	if a != nil {
+		a.remapSessionState(oldID, s.ID)
+		a.refreshCapabilities(s)
+		a.requestChanges(s)
 		if env == "Worktree" {
 			a.addHostNotice(s, "Worktree ready: "+record.Path)
 		} else {

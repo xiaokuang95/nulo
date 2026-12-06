@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -143,13 +145,148 @@ func threadText(s *session) string {
 	return b.String()
 }
 
+func TestSDKHostQueuesFollowUpWhileRunning(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		call := atomic.AddInt32(&calls, 1)
+		if call == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		text := "first turn"
+		if call > 1 {
+			text = "follow-up turn"
+		}
+		fmt.Fprintf(w, `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":%q}}]}`+"\n\n", text)
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	workspace := t.TempDir()
+	agentDir := t.TempDir()
+	t.Setenv("NULO_CODING_AGENT_SESSION_DIR", t.TempDir())
+	writeFile(t, filepath.Join(agentDir, "models.json"), `{"providers":{"local":{
+		"name":"Local Test","api":"openai-completions","baseUrl":"`+server.URL+`","apiKey":"sk-test",
+		"models":[{"id":"test-model","name":"Test Model","contextWindow":64000,"maxTokens":4096}]}}}`)
+	writeFile(t, filepath.Join(agentDir, "settings.json"), `{"defaultProvider":"local","defaultModel":"test-model"}`)
+
+	a := newAppWithHost(hostOptions{Workspace: workspace, AgentDir: agentDir, Trusted: true, Sync: true})
+	defer a.closeHost()
+	s := a.active()
+	settled := make(chan struct{}, 2)
+	e := a.host.engine(s)
+	e.sess.Subscribe(func(ev sdk.Event) {
+		if ev.Type == "agent_settled" {
+			select {
+			case settled <- struct{}{}:
+			default:
+			}
+		}
+	})
+	if err := a.host.send(a, s, "first", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first request did not start")
+	}
+	if err := a.host.send(a, s, "follow up", nil); err != nil {
+		t.Fatal(err)
+	}
+	queue := a.host.queuedPrompts(s)
+	if len(queue) != 1 || queue[0].Text != "follow up" {
+		t.Fatalf("queued messages = %+v", queue)
+	}
+	close(release)
+	for turn := 0; turn < 2; turn++ {
+		select {
+		case <-settled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for queued follow-up")
+		}
+	}
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("provider calls = %d, want 2", got)
+	}
+	if !strings.Contains(threadText(s), "follow-up turn") {
+		t.Fatalf("follow-up response missing: %s", threadText(s))
+	}
+}
+
+func TestAlwaysAllowIsScopedToMatchingCallAndSession(t *testing.T) {
+	s := &session{ID: "s1", Approval: "manual"}
+	other := &session{ID: "s2", Approval: "manual"}
+	h := newDesktopHost(hostOptions{Sync: true})
+	a := &app{host: h, sessions: []*session{s, other}}
+	h.app = a
+	req := sdk.ToolApprovalRequest{ToolCallID: "call-1", ToolName: "bash", CWD: "/project", Args: map[string]any{"command": "go test ./..."}}
+	pending := &pendingApproval{ch: make(chan string, 1), rule: approvalRule(req)}
+	otherPending := &pendingApproval{ch: make(chan string, 1), rule: approvalRule(req)}
+	h.pending[s.ID+"\x00"+req.ToolCallID] = pending
+	h.pending[other.ID+"\x00"+req.ToolCallID] = otherPending
+	h.resolveApproval(a, s, &block{CallID: req.ToolCallID, Tool: req.ToolName}, "always")
+	if got := <-pending.ch; got != "approved" || s.Approval != "manual" {
+		t.Fatalf("decision=%q, mode=%q; must preserve manual approval", got, s.Approval)
+	}
+	select {
+	case got := <-otherPending.ch:
+		t.Fatalf("approval resolved another session's call: %q", got)
+	default:
+	}
+	id := s.ID
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	allow, err := h.approvalFunc(&id)(ctx, req)
+	if err != nil || !allow.Allow {
+		t.Fatalf("matching approval = %+v, err=%v", allow, err)
+	}
+	for _, test := range []struct {
+		name, sessionID, mode, tool, cwd, command string
+	}{
+		{"another command", s.ID, "manual", "bash", "/project", "rm -rf ."},
+		{"another tool", s.ID, "manual", "write", "/project", "go test ./..."},
+		{"another folder", s.ID, "manual", "bash", "/other", "go test ./..."},
+		{"another session", other.ID, "manual", "bash", "/project", "go test ./..."},
+		{"plan mode", s.ID, "plan", "bash", "/project", "go test ./..."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s.Approval = test.mode
+			request := sdk.ToolApprovalRequest{ToolCallID: test.name, ToolName: test.tool, CWD: test.cwd, Args: map[string]any{"command": test.command}}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			defer cancel()
+			decision, _ := h.approvalFunc(&test.sessionID)(ctx, request)
+			if decision.Allow {
+				t.Fatalf("unexpected permission: %+v", decision)
+			}
+		})
+	}
+}
+
 func TestSDKHostAsksBeforeToolCall(t *testing.T) {
+	toolName, command := "bash", "printf hello-from-tool"
+	if runtime.GOOS == "windows" {
+		toolName, command = "powershell", "Write-Output hello-from-tool"
+	}
 	var calls int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		if calls == 0 {
-			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"printf hello-from-tool\\\"}\"}}]}}]}\n\n")
+			fmt.Fprintf(w, `data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":%q,"arguments":%q}}]}}]}`+"\n\n", toolName, fmt.Sprintf(`{"command":%q}`, command))
 			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
 			calls = 1
 		} else {
@@ -201,7 +338,7 @@ func TestSDKHostAsksBeforeToolCall(t *testing.T) {
 	if approval == nil {
 		t.Fatalf("approval did not appear; status=%q messages=%+v", s.Status, s.Messages)
 	}
-	if approval.Command != "printf hello-from-tool" || approval.CWD != workspace {
+	if approval.Command != command || approval.CWD != workspace {
 		t.Fatalf("approval = %+v", approval)
 	}
 	a.resolveApproval(s, approval, "approved")
@@ -216,7 +353,7 @@ func TestSDKHostAsksBeforeToolCall(t *testing.T) {
 	if !strings.Contains(threadText(s), "hello-from-tool") {
 		t.Fatalf("tool output missing: %s", threadText(s))
 	}
-	if len(s.Terminal) == 0 || !strings.Contains(s.Terminal[0].Text, "printf hello-from-tool") {
+	if len(s.Terminal) == 0 || !strings.Contains(s.Terminal[0].Text, command) {
 		t.Fatalf("terminal = %+v", s.Terminal)
 	}
 	if len(s.Approvals) != 1 || s.Approvals[0].Approval != "approved" {
@@ -317,7 +454,7 @@ func TestSDKHostOpensProject(t *testing.T) {
 }
 
 func TestSDKHostSendsImageAttachment(t *testing.T) {
-	bodyCh := make(chan string, 1)
+	bodyCh := make(chan string, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		select {
@@ -351,7 +488,7 @@ func TestSDKHostSendsImageAttachment(t *testing.T) {
 	defer a.closeHost()
 	s := a.active()
 	e := a.host.engine(s)
-	settled := make(chan struct{}, 1)
+	settled := make(chan struct{}, 2)
 	e.sess.Subscribe(func(ev sdk.Event) {
 		if ev.Type == "agent_settled" {
 			select {
@@ -368,17 +505,57 @@ func TestSDKHostSendsImageAttachment(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out")
 	}
+	checkAttachment := func(chat *session) {
+		t.Helper()
+		if chat == nil || len(chat.Messages) == 0 {
+			t.Fatal("image conversation was not restored")
+		}
+		user := chat.Messages[0]
+		if user.Role != "user" || user.Text != "what is this?" || len(user.Attachments) != 1 || user.Attachments[0] != imagePath {
+			t.Fatalf("sent attachment presentation was lost: %+v", user)
+		}
+	}
+	checkAttachment(s)
+	imageData := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 	select {
 	case body := <-bodyCh:
-		if !strings.Contains(body, `"type":"image_url"`) || !strings.Contains(body, "data:image/png;base64,") {
-			t.Fatalf("request did not include an image block: %s", body)
+		if !strings.Contains(body, `"type":"image_url"`) || !strings.Contains(body, imageData) {
+			t.Fatalf("request did not include the original image block: %s", body)
+		}
+		if strings.Contains(body, "desktop-input") || strings.Contains(body, `"details"`) {
+			t.Fatalf("host presentation metadata leaked into provider request: %s", body)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("request body was not captured")
 	}
+	if err := os.Remove(imagePath); err != nil {
+		t.Fatal(err)
+	}
+	assistant := s.Messages[len(s.Messages)-1]
+	if err := a.host.retryMessage(a, s, assistant.EntryID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-settled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for retry")
+	}
+	select {
+	case body := <-bodyCh:
+		if !strings.Contains(body, `"type":"image_url"`) || !strings.Contains(body, imageData) || !strings.Contains(body, "what is this?") {
+			t.Fatalf("retry request lost original text or image: %s", body)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("retry request body was not captured")
+	}
 	if !strings.Contains(threadText(s), "I can see the image.") {
 		t.Fatalf("assistant reply missing: %s", threadText(s))
 	}
+	checkAttachment(s)
+	a.closeHost()
+	reopened := newAppWithHost(hostOptions{Workspace: workspace, AgentDir: agentDir, Trusted: true, Sync: true})
+	defer reopened.closeHost()
+	checkAttachment(reopened.active())
 }
 
 func TestProviderAPIKeyEditor(t *testing.T) {
@@ -569,7 +746,9 @@ func TestSDKHostMessageActionsAndRewind(t *testing.T) {
 }
 
 func TestSDKHostRewindRestoresFiles(t *testing.T) {
+	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		flusher, _ := w.(http.Flusher)
@@ -612,21 +791,45 @@ func TestSDKHostRewindRestoresFiles(t *testing.T) {
 			}
 		}
 	})
-	a.send("change files")
-	select {
-	case <-settled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for agent_settled")
+	originalHead := runGitTest(t, workspace, "rev-parse", "HEAD")
+	wait := func() {
+		t.Helper()
+		select {
+		case <-settled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for agent_settled")
+		}
 	}
+	a.send("keep this prompt")
+	wait()
+	a.send("change files")
+	wait()
 	writeFile(t, filepath.Join(workspace, "README.md"), "later\n")
 	if err := os.Remove(filepath.Join(workspace, "checkpoint.txt")); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(workspace, "later.txt"), "keep later file\n")
 	a.rewindSession(s)
-	if len(a.rewindPoints) != 1 || !a.rewindPoints[0].Snapshot {
+	if len(a.rewindPoints) != 2 || !a.rewindPoints[0].Snapshot {
 		t.Fatalf("rewind points = %+v", a.rewindPoints)
 	}
+	target := a.rewindPoints[0].EntryID
+	runGitTest(t, workspace, "-c", "user.name=Nulo Test", "-c", "user.email=nulo@example.test", "commit", "--allow-empty", "-m", "move HEAD")
 	a.confirmRewind()
+	if !a.rewindOpen || !strings.Contains(a.rewindError, "HEAD moved") || !strings.Contains(a.rewindError, "thread rewound") {
+		t.Fatalf("restore failure was hidden: open=%v, error=%q, toast=%q", a.rewindOpen, a.rewindError, a.pendingToast)
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, "README.md")); err != nil || string(data) != "later\n" {
+		t.Fatalf("failed restore changed README: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "checkpoint.txt")); !os.IsNotExist(err) {
+		t.Fatalf("failed restore changed deleted file: %v", err)
+	}
+	runGitTest(t, workspace, "update-ref", "HEAD", originalHead)
+	a.confirmRewind()
+	if a.rewindOpen || a.rewindError != "" || a.pendingToast != "Rewound to checkpoint" {
+		t.Fatalf("retry failed: open=%v, error=%q, toast=%q", a.rewindOpen, a.rewindError, a.pendingToast)
+	}
 	data, err := os.ReadFile(filepath.Join(workspace, "README.md"))
 	if err != nil || string(data) != "checkpoint\n" {
 		t.Fatalf("README = %q, %v", data, err)
@@ -634,5 +837,36 @@ func TestSDKHostRewindRestoresFiles(t *testing.T) {
 	data, err = os.ReadFile(filepath.Join(workspace, "checkpoint.txt"))
 	if err != nil || string(data) != "before\n" {
 		t.Fatalf("checkpoint.txt = %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, "later.txt")); err != nil || string(data) != "keep later file\n" {
+		t.Fatalf("later file = %q, %v", data, err)
+	}
+	assertBranch := func(s *session) {
+		t.Helper()
+		var real []message
+		for _, m := range s.Messages {
+			if m.Role == "user" || m.Role == "assistant" {
+				real = append(real, m)
+			}
+		}
+		if len(real) != 2 || real[0].Text != "keep this prompt" || !strings.Contains(threadText(&session{Messages: real[1:]}), "Done") {
+			t.Fatalf("rewound conversation = %+v", real)
+		}
+	}
+	assertBranch(s)
+	id := s.ID
+	a.closeHost()
+	b := newAppWithHost(hostOptions{Workspace: workspace, AgentDir: agentDir, Trusted: true, Sync: true})
+	defer b.closeHost()
+	restored := b.active()
+	if restored == nil || restored.ID != id {
+		t.Fatalf("reopened session = %+v", restored)
+	}
+	assertBranch(restored)
+	if leaf := b.host.engine(restored).sess.Manager().LeafID(); leaf != target {
+		t.Fatalf("reopened leaf = %q, want %q", leaf, target)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("rewind/restart unexpectedly requested a model: %d requests", calls.Load())
 	}
 }

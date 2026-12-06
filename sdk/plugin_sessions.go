@@ -136,15 +136,16 @@ func (s *AgentSessionServices) createPluginSession(ctx context.Context, arg map[
 
 	projectTrusted := s.ProjectTrusted && samePath(cwd, s.CWD)
 	childServices, err := CreateAgentSessionServices(CreateAgentSessionServicesOptions{
-		CWD:            cwd,
-		AgentDir:       s.AgentDir,
-		InMemory:       !opts.Persist,
-		ProjectTrusted: projectTrusted,
-		NoContextFiles: s.NoContextFiles || opts.NoContextFiles,
-		StreamFn:       s.StreamFn,
-		PluginPaths:    append([]string(nil), s.PluginPaths...),
-		NoPlugins:      !opts.Plugins,
-		PluginMode:     s.pluginMode,
+		CWD:                 cwd,
+		AgentDir:            s.AgentDir,
+		InMemory:            !opts.Persist,
+		ProjectTrusted:      projectTrusted,
+		NoContextFiles:      s.NoContextFiles || opts.NoContextFiles,
+		StreamFn:            s.StreamFn,
+		PluginPaths:         append([]string(nil), s.PluginPaths...),
+		DisabledPluginPaths: append([]string(nil), s.DisabledPluginPaths...),
+		NoPlugins:           !opts.Plugins,
+		PluginMode:          s.pluginMode,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("session.create services: %w", err)

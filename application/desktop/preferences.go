@@ -13,13 +13,22 @@ import (
 // desktopPreferences holds desktop-only choices that the SDK settings file does
 // not model. Missing booleans keep the defaults set before decoding.
 type desktopPreferences struct {
-	DefaultApproval  string   `json:"defaultApproval,omitempty"`
-	ShowTimestamps   bool     `json:"showTimestamps"`
-	CollapseThinking bool     `json:"collapseThinking"`
-	CompactDensity   bool     `json:"compactDensity,omitempty"`
-	Notifications    bool     `json:"notifications"`
-	TrustedProjects  []string `json:"trustedProjects,omitempty"`
-	DisabledSkills   []string `json:"disabledSkills,omitempty"`
+	DefaultApproval  string                  `json:"defaultApproval,omitempty"`
+	ShowTimestamps   bool                    `json:"showTimestamps"`
+	CollapseThinking bool                    `json:"collapseThinking"`
+	CompactDensity   bool                    `json:"compactDensity,omitempty"`
+	Notifications    bool                    `json:"notifications"`
+	Paper            bool                    `json:"paper"`
+	SidebarOpen      bool                    `json:"sidebarOpen"`
+	DockOpen         bool                    `json:"dockOpen"`
+	DockWidth        float32                 `json:"dockWidth"`
+	DockSized        bool                    `json:"dockSized,omitempty"`
+	TrustedProjects  []string                `json:"trustedProjects,omitempty"`
+	DisabledSkills   []string                `json:"disabledSkills,omitempty"`
+	SessionFlags     map[string]sessionFlags `json:"sessionFlags,omitempty"`
+	Projects         []projectRegistration   `json:"projects,omitempty"`
+	DisabledPlugins  []string                `json:"disabledPlugins,omitempty"`
+	ManagedPlugins   []managedNativePlugin   `json:"managedPlugins,omitempty"`
 }
 
 func defaultDesktopPreferences() desktopPreferences {
@@ -28,6 +37,9 @@ func defaultDesktopPreferences() desktopPreferences {
 		ShowTimestamps:   true,
 		CollapseThinking: true,
 		Notifications:    true,
+		Paper:            true,
+		SidebarOpen:      true,
+		DockWidth:        420,
 	}
 }
 
@@ -107,11 +119,32 @@ func (h *desktopHost) loadPreferences(app *app) error {
 			h.disabledSkills[name] = true
 		}
 	}
+	h.managedPlugins = append([]managedNativePlugin(nil), prefs.ManagedPlugins...)
+	h.disabledPlugins = make(map[string]bool, len(prefs.DisabledPlugins))
+	for _, path := range prefs.DisabledPlugins {
+		if path != "" {
+			h.disabledPlugins[projectPathKey(path)] = true
+		}
+	}
 	if app != nil {
+		app.sessionFlags = prefs.SessionFlags
+		app.projectRegistry = make(map[string]projectRegistration, len(prefs.Projects))
+		for _, project := range prefs.Projects {
+			if project.Path != "" {
+				app.projectRegistry[projectPathKey(project.Path)] = project
+			}
+		}
 		app.showTimestamps = prefs.ShowTimestamps
 		app.collapseThinking = prefs.CollapseThinking
 		app.compactDensity = prefs.CompactDensity
 		app.notifyDone = prefs.Notifications
+		app.paper = prefs.Paper
+		app.sidebarOpen = prefs.SidebarOpen
+		app.dockOpen = prefs.DockOpen
+		if prefs.DockWidth >= dockWidthMin && prefs.DockWidth <= dockWidthMax {
+			app.dockWidth = prefs.DockWidth
+			app.dockSized = prefs.DockSized || prefs.DockWidth != 420
+		}
 	}
 	return err
 }
@@ -122,11 +155,25 @@ func (h *desktopHost) savePreferences(app *app) error {
 		prefs.DefaultApproval = h.defaultApproval
 	}
 	if app != nil {
+		prefs.SessionFlags = app.sessionFlags
+		prefs.Projects = app.projectRegistrations()
 		prefs.ShowTimestamps = app.showTimestamps
 		prefs.CollapseThinking = app.collapseThinking
 		prefs.CompactDensity = app.compactDensity
 		prefs.Notifications = app.notifyDone
+		prefs.Paper = app.paper
+		prefs.SidebarOpen = app.sidebarOpen
+		prefs.DockOpen = app.dockOpen
+		prefs.DockWidth = app.dockWidth
+		prefs.DockSized = app.dockSized
 	}
+	prefs.ManagedPlugins = append([]managedNativePlugin(nil), h.managedPlugins...)
+	for path, disabled := range h.disabledPlugins {
+		if disabled {
+			prefs.DisabledPlugins = append(prefs.DisabledPlugins, path)
+		}
+	}
+	sortStrings(prefs.DisabledPlugins)
 	prefs.TrustedProjects = make([]string, 0, len(h.trustedProjects))
 	for root, trusted := range h.trustedProjects {
 		if trusted && root != "" {
@@ -223,7 +270,7 @@ func sortStrings(values []string) {
 }
 
 func (a *app) anyOverlayOpen() bool {
-	return a.paletteOpen || a.settingsOpen || a.keyOpen || a.commitOpen ||
+	return a.searchOpen || a.paletteOpen || a.settingsOpen || a.keyOpen || a.commitOpen ||
 		a.renameOpen || a.deleteOpen || a.confirmOpen || a.imageOpen ||
 		a.configOpen || a.mcpFormOpen || a.skillFormOpen || a.providerFormOpen ||
 		a.modelFormOpen || a.mergeConflictOpen || a.showPerm || a.showEnv ||
@@ -239,12 +286,18 @@ func (a *app) confirmDestructive(title, detail, label string, action func()) {
 }
 
 func (a *app) setDefaultApproval(s *session, mode string) {
+	previous := ""
 	if s != nil {
-		s.Approval = mode
+		previous, s.Approval = s.Approval, mode
 	}
 	if a.host != nil {
+		defaultBefore := a.host.defaultApproval
 		a.host.defaultApproval = mode
 		if err := a.host.savePreferences(a); err != nil {
+			a.host.defaultApproval = defaultBefore
+			if s != nil {
+				s.Approval = previous
+			}
 			a.pendingToast = "Desktop settings: " + err.Error()
 		}
 	}
@@ -267,6 +320,7 @@ func (a *app) toggleShowTimestamps() {
 	a.showTimestamps = !a.showTimestamps
 	if a.host != nil {
 		if err := a.host.savePreferences(a); err != nil {
+			a.showTimestamps = !a.showTimestamps
 			a.pendingToast = "Desktop settings: " + err.Error()
 		}
 	}
@@ -285,6 +339,7 @@ func (a *app) toggleCompactDensity() {
 	a.compactDensity = !a.compactDensity
 	if a.host != nil {
 		if err := a.host.savePreferences(a); err != nil {
+			a.compactDensity = !a.compactDensity
 			a.pendingToast = "Desktop settings: " + err.Error()
 		}
 	}
@@ -294,6 +349,7 @@ func (a *app) toggleNotifications() {
 	a.notifyDone = !a.notifyDone
 	if a.host != nil {
 		if err := a.host.savePreferences(a); err != nil {
+			a.notifyDone = !a.notifyDone
 			a.pendingToast = "Desktop settings: " + err.Error()
 		}
 	}
@@ -303,6 +359,7 @@ func (a *app) toggleCollapseThinking() {
 	a.collapseThinking = !a.collapseThinking
 	if a.host != nil {
 		if err := a.host.savePreferences(a); err != nil {
+			a.collapseThinking = !a.collapseThinking
 			a.pendingToast = "Desktop settings: " + err.Error()
 		}
 	}

@@ -54,6 +54,24 @@ type Instance struct {
 	closed       bool
 }
 
+// Kind reports whether the instance uses a native library or a protocol process.
+func (i *Instance) Kind() SourceKind {
+	if i.proto != nil {
+		return SourceProtocol
+	}
+	return SourceLibrary
+}
+
+// Events returns a snapshot of the event subscriptions registered by this plugin.
+func (i *Instance) Events() []string {
+	if i == nil {
+		return nil
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return append([]string(nil), i.Registration.Events...)
+}
+
 // Host loads native plugins and dispatches calls to them. It is safe for
 // concurrent use. A plugin library is loaded at most once per Host.
 type Host struct {

@@ -82,19 +82,23 @@ type reviewComment struct {
 }
 
 type changeFile struct {
-	Path     string
-	Status   string // M, A, D
-	Add      int
-	Del      int
-	Language string
-	Diff     []string
-	Reviewed bool
-	Note     string
-	Staged   bool
-	Comments []reviewComment
+	Path      string
+	Status    string // M, A, D
+	Add       int
+	Del       int
+	Language  string
+	Diff      []string
+	DiffError string
+	Expanded  bool
+	Reviewed  bool
+	Note      string
+	Staged    bool
+	Comments  []reviewComment
+	reviewKey string
 }
 
 type changeSet struct {
+	CWD      string
 	Files    []changeFile
 	Reviewed bool
 	Staged   bool
@@ -161,45 +165,50 @@ type message struct {
 }
 
 type session struct {
-	ID          string
-	Path        string
-	Project     string
-	CWD         string
-	BaseCWD     string
-	OriginCWD   string
-	TrustRoot   string
-	ParentPath  string
-	Title       string
-	Status      string // awaiting, running, done, paused, error, idle
-	Branch      string
-	Env         string
-	Worktree    string
-	Model       string
-	ModelName   string
-	ModelLimit  int
-	Thinking    string
-	Approval    string
-	Started     string
-	Updated     string
-	Modified    int64
-	Note        string
-	ForkOf      string
-	Welcome     bool
-	Real        bool
-	Notices     []message
-	Approvals   []block
-	SkillNames  []string
-	SkillAll    []skillInfo
-	MCPServers  []string
-	MCPAll      []mcpServerInfo
-	PluginNames []string
-	PluginDiags []string
+	ID                  string
+	Unpersisted         bool
+	Path                string
+	Project             string
+	CWD                 string
+	BaseCWD             string
+	OriginCWD           string
+	TrustRoot           string
+	ParentPath          string
+	Title               string
+	Status              string // awaiting, running, done, paused, error, idle
+	Branch              string
+	Env                 string
+	Worktree            string
+	Model               string
+	ModelName           string
+	ModelLimit          int
+	Thinking            string
+	Approval            string
+	Started             string
+	Updated             string
+	Modified            int64
+	Note                string
+	ForkOf              string
+	Welcome             bool
+	Real                bool
+	Notices             []message
+	Approvals           []block
+	SkillNames          []string
+	SkillAll            []skillInfo
+	MCPServers          []string
+	MCPAll              []mcpServerInfo
+	PluginNames         []string
+	PluginDiags         []string
+	NativePlugins       []nativePluginItem
+	NativePluginDiags   []string
+	NativePluginsListed bool
 
-	Plan     plan
-	Changes  *changeSet
-	Context  contextInfo
-	Terminal []termLine
-	Messages []message
+	browserTabs browserTabState
+	Plan        plan
+	Changes     *changeSet
+	Context     contextInfo
+	Terminal    []termLine
+	Messages    []message
 }
 
 func textBlock(s string) block { return block{Type: "text", Text: s} }

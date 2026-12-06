@@ -10,14 +10,13 @@ import (
 	"github.com/xiaokuang95/nulo/sdk"
 )
 
-func (a *app) setSessionModel(s *session, spec string) {
+func (a *app) setSessionModel(s *session, spec string) error {
 	if s == nil {
-		return
+		return fmt.Errorf("no session")
 	}
 	if a.host != nil {
 		if err := a.host.setModel(a, s, spec); err != nil {
-			a.pendingToast = "Model: " + err.Error()
-			return
+			return err
 		}
 	}
 	s.Model = spec
@@ -25,6 +24,7 @@ func (a *app) setSessionModel(s *session, spec string) {
 	if s.ModelLimit > 0 {
 		s.Context.Limit = s.ModelLimit
 	}
+	return nil
 }
 
 func (h *desktopHost) setModel(a *app, s *session, spec string) error {
@@ -50,21 +50,29 @@ func (h *desktopHost) setModel(a *app, s *session, spec string) error {
 	return nil
 }
 
-func (a *app) setDefaultModel(s *session, spec string) {
-	a.setSessionModel(s, spec)
+func (a *app) setDefaultModel(s *session, spec string) error {
+	if err := a.setSessionModel(s, spec); err != nil {
+		return err
+	}
 	if a.host == nil {
-		return
+		return nil
 	}
 	provider, id, ok := strings.Cut(spec, "/")
 	if !ok {
 		provider, id = "", spec
 	}
-	a.host.defaultMdl = spec
-	if s != nil {
-		if svcs, err := a.host.servicesFor(s.CWD); err == nil && svcs.SettingsManager != nil {
-			_ = svcs.SettingsManager.SetDefaultModelAndProvider(provider, id)
-		}
+	svcs, err := a.host.servicesFor(s.CWD)
+	if err != nil {
+		return fmt.Errorf("model changed, but loading default settings failed: %w", err)
 	}
+	if svcs.SettingsManager == nil {
+		return fmt.Errorf("model changed, but default settings are unavailable")
+	}
+	if err := svcs.SettingsManager.SetDefaultModelAndProvider(provider, id); err != nil {
+		return fmt.Errorf("model changed, but saving the default failed: %w", err)
+	}
+	a.host.defaultMdl = spec
+	return nil
 }
 
 func (a *app) setSessionThinking(s *session, level string) {
@@ -166,14 +174,17 @@ func (h *desktopHost) setDefaultThinking(a *app, s *session, level string) error
 	if err := h.setThinking(a, s, level); err != nil {
 		return err
 	}
-	h.thinking = level
 	svcs, err := h.servicesFor(sessionOriginCWD(s))
 	if err != nil {
-		return err
+		return fmt.Errorf("thinking level changed, but loading default settings failed: %w", err)
 	}
-	if svcs.SettingsManager != nil {
-		return svcs.SettingsManager.SetDefaultThinkingLevel(sdk.ThinkingLevel(level))
+	if svcs.SettingsManager == nil {
+		return fmt.Errorf("thinking level changed, but default settings are unavailable")
 	}
+	if err := svcs.SettingsManager.SetDefaultThinkingLevel(sdk.ThinkingLevel(level)); err != nil {
+		return fmt.Errorf("thinking level changed, but saving the default failed: %w", err)
+	}
+	h.thinking = level
 	return nil
 }
 
@@ -241,10 +252,12 @@ func (h *desktopHost) rewindTo(a *app, s *session, entryID, label string, restor
 		label = "checkpoint"
 	}
 	s.Notices = append(s.Notices, message{Role: "notice", Time: "now", Text: "Rewound to " + label + "."})
+	var restoreErr error
 	if restoreFiles {
 		restored, err := restoreCheckpoint(h.agentDir, s, snapshotKey)
 		if err != nil {
-			s.Notices = append(s.Notices, message{Role: "notice", Time: "now", Text: "File restore failed · " + err.Error()})
+			restoreErr = fmt.Errorf("thread rewound; file restore failed after %d file(s): %w", restored, err)
+			s.Notices = append(s.Notices, message{Role: "notice", Time: "now", Text: restoreErr.Error()})
 		} else {
 			s.Notices = append(s.Notices, message{Role: "notice", Time: "now", Text: fmt.Sprintf("Restored %d file(s) from checkpoint.", restored)})
 		}
@@ -261,7 +274,7 @@ func (h *desktopHost) rewindTo(a *app, s *session, entryID, label string, restor
 	s.Updated = "now"
 	s.Modified = time.Now().UnixMilli()
 	a.requestChanges(s)
-	return nil
+	return restoreErr
 }
 
 func (h *desktopHost) navigateTo(a *app, s *session, targetID string) error {
@@ -356,10 +369,16 @@ func (h *desktopHost) retryMessage(a *app, s *session, entryID string) error {
 			if text == "" {
 				return fmt.Errorf("the user message is empty")
 			}
+			var images []sdk.ImageAttachment
+			for _, block := range entry.Message.ContentBlocks() {
+				if block.Type == "image" {
+					images = append(images, sdk.ImageAttachment{Data: block.Data, MIMEType: block.MIMEType})
+				}
+			}
 			if err := h.navigateTo(a, s, parentEntryID(entry)); err != nil {
 				return err
 			}
-			return h.send(a, s, text, nil)
+			return h.sendWithImages(a, s, text, nil, images, entry.Message.Details)
 		}
 	}
 	return fmt.Errorf("no user message to retry")
@@ -433,8 +452,9 @@ func (h *desktopHost) fork(a *app, s *session) (*session, error) {
 		_ = h.saveWorktrees()
 	}
 	h.addEngine(a, childUI, e)
+	a.setActiveSession(childUI.ID)
 	a.sessions = append([]*session{childUI}, a.sessions...)
-	a.activeID = childUI.ID
+	a.recordNavigation("chat", childUI.ID)
 	h.hydrate(a, childUI, child)
 	a.scrollToEnd = true
 	return childUI, nil
@@ -479,8 +499,10 @@ func (h *desktopHost) deleteWorktreeFiles(s *session) error {
 	if root == "" && s != nil {
 		root = s.BaseCWD
 	}
-	var firstErr error
-	if record.Path != "" && fileExists(record.Path) && root != "" {
+	if root == "" && (record.Path != "" || record.Branch != "") {
+		return fmt.Errorf("worktree has no repository root; cleanup was not performed")
+	}
+	if record.Path != "" && fileExists(record.Path) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		cmd := exec.CommandContext(ctx, "git", "-C", root, "worktree", "remove", "--force", record.Path)
 		out, err := cmd.CombinedOutput()
@@ -490,7 +512,7 @@ func (h *desktopHost) deleteWorktreeFiles(s *session) error {
 			if message == "" {
 				message = err.Error()
 			}
-			firstErr = fmt.Errorf("git worktree remove: %s", message)
+			return fmt.Errorf("git worktree remove: %s", message)
 		}
 	}
 	if record.Branch != "" && root != "" {
@@ -499,28 +521,63 @@ func (h *desktopHost) deleteWorktreeFiles(s *session) error {
 			cmd := exec.CommandContext(ctx, "git", "-C", root, "branch", "-D", record.Branch)
 			out, err := cmd.CombinedOutput()
 			cancel()
-			if err != nil && firstErr == nil {
+			if err != nil {
 				message := strings.TrimSpace(string(out))
 				if message == "" {
 					message = err.Error()
 				}
-				firstErr = fmt.Errorf("git branch -D: %s", message)
+				return fmt.Errorf("git branch -D: %s", message)
 			}
 		}
 	}
 	h.forgetWorktree(s.ID)
-	if err := h.saveWorktrees(); err != nil && firstErr == nil {
-		firstErr = fmt.Errorf("save worktree state: %w", err)
+	if err := h.saveWorktrees(); err != nil {
+		h.rememberWorktree(record)
+		return fmt.Errorf("save worktree state: %w", err)
 	}
-	return firstErr
+	return nil
 }
 
 func (h *desktopHost) deleteSession(a *app, s *session) error {
 	if s == nil {
 		return nil
 	}
-	worktreeErr := h.deleteWorktreeFiles(s)
-	_ = deleteCheckpointSnapshots(h.agentDir, s.ID)
+	if e := h.engine(s); e != nil {
+		h.mu.Lock()
+		sending := e.sending
+		h.mu.Unlock()
+		if sending {
+			h.abort(s)
+			return fmt.Errorf("the turn is still stopping; delete again once it has stopped")
+		}
+	}
+	var rt *sdk.Runtime
+	if s.Path != "" {
+		svcs, err := h.servicesFor(sessionOriginCWD(s))
+		if err != nil {
+			return err
+		}
+		rt, err = sdk.NewRuntime(sdk.RuntimeOptions{Services: svcs})
+		if err != nil {
+			return err
+		}
+	}
+	if rt != nil {
+		if err := rt.DeleteSession(s.Path); err != nil {
+			return err
+		}
+	}
+	// A failed log deletion must never destroy the workspace first.
+	var cleanupErrors []string
+	if err := h.deleteWorktreeFiles(s); err != nil {
+		cleanupErrors = append(cleanupErrors, "worktree cleanup: "+err.Error()+" (retry in Settings → Worktrees)")
+	}
+	if err := deleteCheckpointSnapshots(h.agentDir, s.ID); err != nil {
+		cleanupErrors = append(cleanupErrors, "checkpoint cleanup: "+err.Error())
+	}
+	if len(cleanupErrors) > 0 {
+		a.pendingToast = "Session deleted; " + strings.Join(cleanupErrors, "; ")
+	}
 	if e := h.engine(s); e != nil {
 		if e.unsub != nil {
 			e.unsub()
@@ -532,21 +589,7 @@ func (h *desktopHost) deleteSession(a *app, s *session) error {
 		delete(h.engines, e.id)
 		h.mu.Unlock()
 	}
-	if s.Path == "" {
-		return worktreeErr
-	}
-	svcs, err := h.servicesFor(sessionOriginCWD(s))
-	if err != nil {
-		return err
-	}
-	rt, err := sdk.NewRuntime(sdk.RuntimeOptions{Services: svcs})
-	if err != nil {
-		return err
-	}
-	if err := rt.DeleteSession(s.Path); err != nil {
-		return err
-	}
-	return worktreeErr
+	return nil
 }
 
 func sessionOriginCWD(s *session) string {

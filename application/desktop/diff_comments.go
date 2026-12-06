@@ -56,6 +56,7 @@ func (a *app) saveLineComment(s *session, file changeFile) {
 	}
 	a.cancelLineComment()
 	a.pendingToast = "Review note added"
+	a.scheduleSessionRecovery()
 }
 
 func (a *app) deleteLineComment(s *session, file changeFile, index int) {
@@ -74,6 +75,7 @@ func (a *app) deleteLineComment(s *session, file changeFile, index int) {
 		a.cancelLineComment()
 	}
 	a.pendingToast = "Review note deleted"
+	a.scheduleSessionRecovery()
 }
 
 func commentsForRow(file changeFile, row int) []reviewComment {

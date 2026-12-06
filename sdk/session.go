@@ -23,6 +23,10 @@ import (
 type PromptOptions struct {
 	StreamingBehavior string
 	Source            string
+	// DeliveryToken identifies the user entry for crash-safe host queue recovery.
+	DeliveryToken string
+	// MessageDetails is host metadata persisted on the user entry, outside model content.
+	MessageDetails json.RawMessage
 	// Images append image content blocks to the user message. Data is raw
 	// base64 (without a data: prefix) and MIMEType must be image/*.
 	Images []ImageAttachment
@@ -472,6 +476,12 @@ func (s *Session) fire(ev Event) {
 
 func (s *Session) onAgent(ev agent.Event) {
 	if replacement := s.pluginOnAgent(ev); replacement != nil && ev.Type == "message_end" {
+		if ev.Message != nil {
+			replacement.DeliveryToken = ev.Message.DeliveryToken
+			if ev.Message.Role == "user" && len(ev.Message.Details) > 0 {
+				replacement.Details = append(json.RawMessage(nil), ev.Message.Details...)
+			}
+		}
 		ev.Message = replacement
 	}
 	switch {
@@ -530,7 +540,8 @@ func (s *Session) Send(ctx context.Context, text string, opts ...PromptOptions) 
 	if s.streaming {
 		beh := opt.StreamingBehavior
 		s.mu.Unlock()
-		user := userMessage(text, opt.Images, time.Now().UnixMilli())
+		user := userMessage(text, opt.Images, time.Now().UnixMilli(), opt.DeliveryToken)
+		user.Details = append(json.RawMessage(nil), opt.MessageDetails...)
 		if beh == "followUp" {
 			return nil, s.FollowUp(ctx, user)
 		}
@@ -580,7 +591,8 @@ func (s *Session) Send(ctx context.Context, text string, opts ...PromptOptions) 
 		}
 	}
 	s.pluginBeforeAgentStart(ctx, text)
-	user := userMessage(text, opt.Images, time.Now().UnixMilli())
+	user := userMessage(text, opt.Images, time.Now().UnixMilli(), opt.DeliveryToken)
+	user.Details = append(json.RawMessage(nil), opt.MessageDetails...)
 	cfg := s.config()
 	ac := agent.Context{
 		Messages: append([]ai.Message(nil), s.manager.Project().Messages...),
@@ -1001,6 +1013,7 @@ func (s *Session) NavigateTree(ctx context.Context, entryID string, opt Navigate
 	if custom, ok := before["customInstructions"].(string); ok && custom != "" {
 		opt.CustomInstructions = custom
 	}
+	pathOld := s.manager.Branch()
 	if err := s.manager.SetLeaf(entryID); err != nil {
 		return err
 	}
@@ -1034,7 +1047,6 @@ func (s *Session) NavigateTree(ctx context.Context, entryID string, opt Navigate
 		_ = s.manager.SetLeaf(oldLeaf)
 		return fmt.Errorf("No model available for summarization")
 	}
-	pathOld := buildPathTo(s.manager, oldLeaf)
 	pathNew := s.manager.Branch()
 	anc := commonAncestor(pathOld, pathNew)
 	var toSum []ai.Message
@@ -1071,14 +1083,6 @@ func (s *Session) NavigateTree(ctx context.Context, entryID string, opt Navigate
 	return err
 }
 
-func buildPathTo(m *session.Manager, leaf string) []session.Entry {
-	cur := m.LeafID()
-	_ = m.SetLeaf(leaf)
-	p := m.Branch()
-	_ = m.SetLeaf(cur)
-	return p
-}
-
 func commonAncestor(a, b []session.Entry) string {
 	seen := map[string]bool{}
 	for _, e := range b {
@@ -1093,6 +1097,15 @@ func commonAncestor(a, b []session.Entry) string {
 }
 
 func (s *Session) Manager() *session.Manager { return s.manager }
+
+// HasRecordedDelivery reports whether the session has successfully stored a
+// user message carrying token, including entries loaded from its session log.
+func (s *Session) HasRecordedDelivery(token string) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+	return s.manager.HasDeliveryToken(token)
+}
 
 // Tree returns the session's branch tree with resolved labels.
 func (s *Session) Tree() []*SessionTreeNode { return s.manager.Tree() }
@@ -1463,9 +1476,11 @@ func validateImages(images []ImageAttachment) error {
 	return nil
 }
 
-func userMessage(text string, images []ImageAttachment, ts int64) ai.Message {
+func userMessage(text string, images []ImageAttachment, ts int64, deliveryToken string) ai.Message {
 	if len(images) == 0 {
-		return ai.UserMessage(text, ts)
+		message := ai.UserMessage(text, ts)
+		message.DeliveryToken = deliveryToken
+		return message
 	}
 	blocks := make([]ai.ContentBlock, 0, len(images)+1)
 	if text != "" {
@@ -1474,5 +1489,5 @@ func userMessage(text string, images []ImageAttachment, ts int64) ai.Message {
 	for _, image := range images {
 		blocks = append(blocks, ai.ImageBlock(image.Data, image.MIMEType))
 	}
-	return ai.Message{Role: "user", Timestamp: ts, Content: ai.EncodeContentBlocks(blocks)}
+	return ai.Message{Role: "user", Timestamp: ts, Content: ai.EncodeContentBlocks(blocks), DeliveryToken: deliveryToken}
 }

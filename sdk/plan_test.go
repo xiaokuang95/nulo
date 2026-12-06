@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/xiaokuang95/nulo/sdk/internal/ai"
@@ -82,6 +83,60 @@ func TestPlanToolEmitsAndPersists(t *testing.T) {
 	}
 	if got := resumed.Plan(); got.Title != plan.Title || len(got.Steps) != len(plan.Steps) {
 		t.Fatalf("resumed plan = %+v", got)
+	}
+}
+
+func TestPlanToolRejectsMalformedUpdate(t *testing.T) {
+	svcs, err := CreateAgentSessionServices(CreateAgentSessionServicesOptions{
+		CWD: t.TempDir(), AgentDir: t.TempDir(), InMemory: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svcs.Close()
+	rt, err := NewRuntime(RuntimeOptions{Services: svcs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	sess, err := rt.New(SessionStartOptions{Model: DefaultFauxModel()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := Plan{Title: "Keep this plan", Steps: []PlanStep{{Title: "Inspect code", Status: "active"}}}
+	if err := sess.SetPlan(original); err != nil {
+		t.Fatal(err)
+	}
+	entries := len(sess.Branch())
+	updates := 0
+	sess.Subscribe(func(ev Event) {
+		if ev.Type == "plan_update" {
+			updates++
+		}
+	})
+	for _, invalid := range []map[string]any{
+		{},
+		{"steps": nil},
+		{"steps": "not-an-array"},
+		{"steps": []any{nil}},
+		{"steps": []any{"not-an-object"}},
+		{"steps": []any{map[string]any{"status": "active"}}},
+		{"steps": []any{map[string]any{"title": "  "}}},
+		{"steps": []any{map[string]any{"title": 42}}},
+		{"steps": []any{map[string]any{"title": "step", "detail": false}}},
+	} {
+		if _, err := sess.planTool().Execute(context.Background(), "invalid", invalid); err == nil {
+			t.Errorf("malformed arguments accepted: %#v", invalid)
+		}
+		if got := sess.Plan(); !reflect.DeepEqual(got, original) || len(sess.Branch()) != entries || updates != 0 {
+			t.Fatalf("invalid update changed plan or emitted an event: %+v, entries=%d updates=%d", got, len(sess.Branch()), updates)
+		}
+	}
+	if _, err := sess.planTool().Execute(context.Background(), "clear", map[string]any{"steps": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sess.Plan().Steps) != 0 || updates != 1 {
+		t.Fatalf("explicit empty steps did not clear the plan: %+v / %d", sess.Plan(), updates)
 	}
 }
 

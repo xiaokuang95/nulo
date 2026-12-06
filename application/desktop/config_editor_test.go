@@ -4,24 +4,23 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestConfigEditorRestoresAfterFailedReload(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "models.json")
-	if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, path, "{\"old\":true}\n")
 	a := baseApp()
 	a.openConfigEditor("Models", path, "help", func() error { return errors.New("invalid config") })
-	a.configText = "new\n"
+	a.configText = "{\"new\":true}\n"
 	a.saveConfigEditor()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "old\n" {
+	if string(data) != "{\"old\":true}\n" {
 		t.Fatalf("file = %q, want old", data)
 	}
 	if !a.configOpen {
@@ -50,7 +49,7 @@ func TestConfigEditorSavesFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %o", info.Mode().Perm())
 	}
 }

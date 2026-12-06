@@ -23,7 +23,7 @@ func (a *app) handleSDKEvent(s *session, e *sessionEngine, ev sdk.Event) {
 			s.Status = "running"
 			a.syncSessionMeta(s, e.sess)
 			a.renderSDKMessages(s, e.sess, ev.Message)
-			a.scrollToEnd = true
+			a.followSession(s)
 		}
 	case "message_end":
 		if ev.Message == nil {
@@ -46,7 +46,7 @@ func (a *app) handleSDKEvent(s *session, e *sessionEngine, ev sdk.Event) {
 	case "tool_execution_start":
 		a.updateToolBlock(s, ev.ToolCallID, "running", "", false)
 		a.appendTerminalStart(s, ev.ToolName, ev.Args)
-		a.scrollToEnd = true
+		a.followSession(s)
 	case "tool_execution_end":
 		status := "done"
 		if ev.IsError {
@@ -56,7 +56,7 @@ func (a *app) handleSDKEvent(s *session, e *sessionEngine, ev sdk.Event) {
 			}
 		}
 		a.updateToolBlock(s, ev.ToolCallID, status, "", ev.IsError)
-		a.scrollToEnd = true
+		a.followSession(s)
 	case "agent_settled":
 		a.syncSessionMeta(s, e.sess)
 		a.updateRealUsage(s, e.sess)
@@ -68,13 +68,19 @@ func (a *app) handleSDKEvent(s *session, e *sessionEngine, ev sdk.Event) {
 			s.Status = "paused"
 		} else {
 			s.Status = "done"
+			if a.host != nil && len(a.host.queuedPrompts(s)) > 0 {
+				s.Status = "running"
+			}
 		}
 		a.renderSDKMessages(s, e.sess, nil)
 		s.Updated = "now"
 		s.Modified = time.Now().UnixMilli()
 		s.Note = messageNote(s.Updated, countRealMessages(e.sess.Messages()))
-		a.scrollToEnd = true
+		a.followSession(s)
 		a.requestChanges(s)
+		if s.Status != "running" {
+			a.notifyCompletion(s)
+		}
 	case "plan_update":
 		if ev.Plan != nil {
 			a.applySDKPlan(s, *ev.Plan)
@@ -96,8 +102,9 @@ func (a *app) handleSDKEvent(s *session, e *sessionEngine, ev sdk.Event) {
 			s.Notices = append(s.Notices, message{Role: "notice", Time: "now", Text: compactNotice(outcome.result.TokensBefore, after)})
 		}
 		a.renderSDKMessages(s, e.sess, nil)
-		a.scrollToEnd = true
+		a.followSession(s)
 	case "host_error":
+		wasError := s.Status == "error"
 		s.Status = "error"
 		text, _ := ev.Result.(string)
 		if text == "" {
@@ -105,8 +112,10 @@ func (a *app) handleSDKEvent(s *session, e *sessionEngine, ev sdk.Event) {
 		}
 		s.Notices = append(s.Notices, message{Role: "notice", Time: "now", Text: "Request failed · " + text})
 		a.renderSDKMessages(s, e.sess, nil)
-		a.scrollToEnd = true
-		a.notifyCompletion(s)
+		a.followSession(s)
+		if !wasError {
+			a.notifyCompletion(s)
+		}
 	}
 }
 
@@ -125,6 +134,7 @@ func (a *app) syncSessionMeta(s *session, sess *sdk.Session) {
 	a.applyModelFields(s)
 	s.SkillNames = sess.SkillNames()
 	s.MCPServers = sess.MCPServerNames()
+	s.NativePluginsListed = false
 	s.PluginNames = sess.PluginNames()
 	s.PluginDiags = nil
 	for _, diag := range sess.PluginDiagnostics() {
@@ -156,15 +166,15 @@ func (a *app) renderSDKMessages(s *session, sess *sdk.Session, partial *sdk.Mess
 	for _, m := range msgs {
 		switch m.Role {
 		case "user":
-			text := m.ContentString()
-			if strings.TrimSpace(text) == "" {
+			text, attachments := userMessagePresentation(m)
+			if strings.TrimSpace(text) == "" && len(attachments) == 0 {
 				continue
 			}
 			if firstUser == "" {
 				firstUser = text
 			}
 			hasConversation = true
-			out = append(out, message{Role: "user", Time: messageTime(m.Timestamp), RawTime: m.Timestamp, Text: text})
+			out = append(out, message{Role: "user", Time: messageTime(m.Timestamp), RawTime: m.Timestamp, Text: text, Attachments: attachments})
 		case "assistant":
 			um := message{Role: "assistant", Time: messageTime(m.Timestamp), RawTime: m.Timestamp}
 			hasConversation = true

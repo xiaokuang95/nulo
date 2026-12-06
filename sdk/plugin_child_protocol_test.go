@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -75,6 +76,13 @@ func TestProtocolPluginCreatesChildSession(t *testing.T) {
 	sess, err := rt.New(SessionStartOptions{Model: DefaultFauxModel()})
 	if err != nil {
 		t.Fatal(err)
+	}
+	wantHooks := []PluginHookInfo{
+		{Source: "child-fixture", Event: "session_info_changed", Registrations: 1},
+		{Source: "child-fixture", Event: "session_start", Registrations: 1},
+	}
+	if got := sess.PluginHookInventory(); !reflect.DeepEqual(got, wantHooks) {
+		t.Fatalf("native plugin hook inventory = %#v, want %#v", got, wantHooks)
 	}
 	if diags := sess.PluginDiagnostics(); len(diags) != 0 {
 		t.Fatalf("diagnostics: %v", diags)

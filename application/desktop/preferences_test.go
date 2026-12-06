@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -25,8 +27,8 @@ func TestDesktopPreferencesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("mode = %o, want 600", got)
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %o, want 600", info.Mode().Perm())
 	}
 	got, err := loadDesktopPreferences(dir)
 	if err != nil {
@@ -59,6 +61,59 @@ func TestHostLoadsDesktopDefaults(t *testing.T) {
 	}
 	if a.host.disabledSkills["one"] != true {
 		t.Fatalf("disabled skills = %v", a.host.disabledSkills)
+	}
+}
+
+func TestDesktopPreferenceChangesRollbackAndRetry(t *testing.T) {
+	cases := []struct {
+		name   string
+		value  func(*app) bool
+		change func(*app)
+	}{
+		{"theme", func(a *app) bool { return a.paper }, func(a *app) { a.setTheme(!a.paper) }},
+		{"timestamps", func(a *app) bool { return a.showTimestamps }, (*app).toggleShowTimestamps},
+		{"thinking", func(a *app) bool { return a.collapseThinking }, (*app).toggleCollapseThinking},
+		{"density", func(a *app) bool { return a.compactDensity }, (*app).toggleCompactDensity},
+		{"notifications", func(a *app) bool { return a.notifyDone }, (*app).toggleNotifications},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			a := newFixtureApp()
+			a.host = &desktopHost{agentDir: dir}
+			if err := a.host.savePreferences(a); err != nil {
+				t.Fatal(err)
+			}
+			path := desktopPreferencesPath(dir)
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blocked := filepath.Join(dir, "not-a-directory")
+			writeFile(t, blocked, "block settings writes")
+			a.host.agentDir = blocked
+			previous := tc.value(a)
+			tc.change(a)
+			if tc.value(a) != previous || !strings.HasPrefix(a.pendingToast, "Desktop settings: ") {
+				t.Fatalf("failed save changed value: previous=%v current=%v error=%q", previous, tc.value(a), a.pendingToast)
+			}
+			if saved, err := os.ReadFile(path); err != nil || string(saved) != string(original) {
+				t.Fatalf("failed save changed original settings: %q / %v", saved, err)
+			}
+			a.host.agentDir = dir
+			a.pendingToast = ""
+			tc.change(a)
+			if tc.value(a) == previous || a.pendingToast != "" {
+				t.Fatalf("retry failed: current=%v error=%q", tc.value(a), a.pendingToast)
+			}
+			reopened := newFixtureApp()
+			if err := a.host.loadPreferences(reopened); err != nil {
+				t.Fatal(err)
+			}
+			if tc.value(reopened) != tc.value(a) {
+				t.Fatal("retried preference was not restored from disk")
+			}
+		})
 	}
 }
 

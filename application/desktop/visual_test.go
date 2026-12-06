@@ -3,6 +3,8 @@ package main
 import (
 	"image/png"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -15,12 +17,43 @@ func TestNativeScreenshot(t *testing.T) {
 	}
 	state := os.Getenv("NULO_STATE")
 	a := newFixtureApp()
+	if strings.HasPrefix(state, "local-") {
+		t.Setenv("NULO_HOME", t.TempDir())
+		t.Setenv("NULO_CODING_AGENT_SESSION_DIR", t.TempDir())
+		a = newAppWithHost(hostOptions{Workspace: gitTestRepo(t), AgentDir: t.TempDir(), Sync: true})
+		t.Cleanup(a.closeHost)
+		state = strings.TrimPrefix(state, "local-")
+		if state == "plugins" {
+			library := filepath.Join(t.TempDir(), "example.dll")
+			writeFile(t, library, "screenshot fixture; never executed")
+			if err := a.importNativePlugin(a.active(), library, "user"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if state == "worktrees" {
+			a.switchEnvironment(a.active(), "Worktree")
+		}
+	}
+	a.dockOpen = false
+	if state == "chat" {
+		a.sessions = []*session{{ID: "reference", Project: "nulo", Title: "hi", Status: "done", Branch: "main", Env: "Local", Model: "tokenharbor/deepseek-v4.1-flash", Thinking: "medium", Approval: "auto-edits", Updated: "12m", Messages: []message{
+			{Role: "user", Text: "hi"},
+			{Role: "assistant", Blocks: []block{textBlock("Hi! What can I help you with?")}},
+		}}}
+		a.activeID = "reference"
+	}
 	w, h := 1440, 900
+	if state == "chat" {
+		w, h = 1280, 820
+	}
 	if state == "narrow" || state == "narrowdock" {
 		w, h = 1000, 800
 	}
 	if state == "compact" || state == "narrowside" {
 		w, h = 880, 760
+	}
+	if state == "settings-small" {
+		w, h = 880, 620
 	}
 	if state == "mid" {
 		w, h = 1280, 800
@@ -37,8 +70,11 @@ func TestNativeScreenshot(t *testing.T) {
 	switch state {
 	case "palette":
 		tt.Key(ui.Cmd, ui.KeyK)
-	case "settings":
+	case "settings", "settings-small":
 		tt.Key(ui.Cmd, ui.KeyComma)
+	case "agent", "personalization", "git", "worktrees", "hooks", "usage", "data":
+		a.openPage("settings")
+		a.settingsTab = map[string]int{"agent": 6, "personalization": 7, "git": 8, "worktrees": 9, "hooks": 10, "usage": 11, "data": 12}[state]
 	case "appearance":
 		tt.Key(ui.Cmd, ui.KeyComma)
 		if err := tt.Click("Appearance"); err != nil {
@@ -46,22 +82,25 @@ func TestNativeScreenshot(t *testing.T) {
 		}
 	case "paper":
 		a.setTheme(true)
+	case "moss":
+		a.setTheme(false)
+	case "search":
+		a.openPage("search")
+		a.search = "tool"
+	case "plugins":
+		a.openPage("plugins")
+	case "projects":
+		a.openPage("projects")
 	case "new":
 		if err := tt.Click("New session"); err != nil {
 			t.Fatal(err)
 		}
 	case "plan":
-		if err := tt.Click("Plan"); err != nil {
-			t.Fatal(err)
-		}
+		a.openDock(1)
 	case "terminal":
-		if err := tt.Click("Terminal"); err != nil {
-			t.Fatal(err)
-		}
+		a.openDock(2)
 	case "context":
-		if err := tt.Click("Context"); err != nil {
-			t.Fatal(err)
-		}
+		a.openDock(3)
 	case "approved":
 		if err := tt.Click("Allow once"); err != nil {
 			t.Fatal(err)
@@ -86,11 +125,12 @@ func TestNativeScreenshot(t *testing.T) {
 	case "projecthover":
 		tt.Move(268, 525)
 	case "projectnew":
-		if err := tt.Click("New session in DOTFILES"); err != nil {
+		a.openPage("projects")
+		if err := tt.Click("New chat in DOTFILES"); err != nil {
 			t.Fatal(err)
 		}
 	case "collapsed":
-		if err := tt.Click("Toggle sidebar · ⌘B"); err != nil {
+		if err := tt.Click(shortcutLabel("Toggle sidebar · ⌘B")); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
@@ -109,6 +149,8 @@ func TestNativeScreenshot(t *testing.T) {
 		}
 		tt.Type("@")
 	case "commit":
+		a.openDock(0)
+		tt.Frame()
 		if err := tt.Click("Stage all"); err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +162,7 @@ func TestNativeScreenshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	case "narrowside":
-		if err := tt.Click("Toggle sidebar · ⌘B"); err != nil {
+		if err := tt.Click(shortcutLabel("Toggle sidebar · ⌘B")); err != nil {
 			t.Fatal(err)
 		}
 	}

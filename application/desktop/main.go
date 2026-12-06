@@ -19,9 +19,11 @@ func main() {
 			MinHeight:       620,
 			StateKey:        "nulo.desktop.main",
 			TitleBarStyle:   mygo.TitleBarHidden,
-			BackgroundColor: "#0a0a0b",
+			BackgroundColor: "#f5f5f5",
 			Content:         ui.View(a.view),
 		})
+		a.win.OnClose(func(*mygo.CloseEvent) { a.closeBrowsers() })
+		a.win.Invalidate()
 	})
 	err := mygo.App.Run()
 	a.closeHost()

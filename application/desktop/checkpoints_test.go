@@ -46,6 +46,32 @@ func TestCheckpointRestoresChangedFiles(t *testing.T) {
 	}
 }
 
+func TestCheckpointMissingSnapshotKeepsWorkingFile(t *testing.T) {
+	root := gitTestRepo(t)
+	agentDir := t.TempDir()
+	s := &session{ID: "s1", CWD: root, Real: true}
+	writeFile(t, filepath.Join(root, "README.md"), "checkpoint\n")
+	h := &desktopHost{agentDir: agentDir}
+	if err := h.captureCheckpoint(s, "root"); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := loadCheckpointManifest(agentDir, s.ID, "root")
+	if err != nil || manifest == nil || len(manifest.Files) != 1 {
+		t.Fatalf("snapshot = %+v, %v", manifest, err)
+	}
+	if err := os.Remove(filepath.Join(checkpointDir(agentDir, s.ID, "root"), "files", manifest.Files[0].Data)); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "README.md"), "later work\n")
+	if _, err := restoreCheckpoint(agentDir, s, "root"); err == nil {
+		t.Fatal("missing snapshot must report an error")
+	}
+	data, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil || string(data) != "later work\n" {
+		t.Fatalf("failed restore destroyed the working file: %q, %v", data, err)
+	}
+}
+
 func TestCheckpointDoesNotOverwriteExistingSnapshot(t *testing.T) {
 	root := gitTestRepo(t)
 	agentDir := t.TempDir()

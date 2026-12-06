@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -10,22 +12,30 @@ import (
 )
 
 const (
-	sidebarWidth = float32(288)
-	dockWidthMin = float32(320)
-	dockWidthMax = float32(620)
+	sidebarWidth     = float32(340)
+	sidebarRailWidth = float32(40)
+	dockWidthMin     = float32(320)
+	dockWidthMax     = float32(620)
 )
 
 type app struct {
-	win       *mygo.Window
-	sessions  []*session
-	activeID  string
-	projects  []projectGroup
-	providers []provider
-	host      *desktopHost
-	hostErr   string
-	fixture   bool
+	win             *mygo.Window
+	navigation      navigationState
+	sessions        []*session
+	activeID        string
+	projects        []projectGroup
+	projectRegistry map[string]projectRegistration
+	providers       []provider
+	host            *desktopHost
+	hostErr         string
+	fixture         bool
 
 	paper bool
+
+	browserExpanded      bool
+	browserHidden        bool
+	browserChatCollapsed bool
+	showChatOptions      bool
 
 	showTimestamps   bool
 	collapseThinking bool
@@ -40,9 +50,13 @@ type app struct {
 	dockWidth     float32
 	dockSized     bool
 	mainViewWidth float32
-	filter        int // All, Active, Review
+	filter        int // All, Active, Review, Archived
 	search        string
+	searchOpen    bool
+	searchIndex   int
 	focusSearch   bool
+	revealSession string
+	revealMessage int
 
 	draft         string
 	attachments   []string
@@ -59,31 +73,36 @@ type app struct {
 	focusComposer bool
 	md            markdown.Options
 
-	threadScroll    ui.ScrollState
-	scrollToEnd     bool
-	selectedFile    map[string]int
-	commentFile     string
-	commentRow      int
-	commentLabel    string
-	commentText     string
-	commentKey      string
-	collapsedPlan   map[string]bool
-	collapsedGroups map[string]bool
-	terminals       map[string]*desktopTerminal
-	terminalErrs    map[string]string
-	fileIndices     map[string]workspaceFileIndex
-	imagePreviews   map[string]cachedImagePreview
-	providerTests   map[string]string
-	terminalTabs    map[string]string
-	terminalSeq     int64
-	focusTerminalID string
-	shuttingDown    bool
+	threadScroll       ui.ScrollState
+	scrollToEnd        bool
+	shellStates        map[string]sessionShellState
+	sessionFlags       map[string]sessionFlags
+	sessionSearchCache map[string]savedTranscriptCache
+	selectedFile       map[string]int
+	commentFile        string
+	commentRow         int
+	commentLabel       string
+	commentText        string
+	commentKey         string
+	collapsedPlan      map[string]bool
+	collapsedGroups    map[string]bool
+	terminals          map[string]*desktopTerminal
+	terminalErrs       map[string]string
+	fileIndices        map[string]workspaceFileIndex
+	imagePreviews      map[string]cachedImagePreview
+	providerTests      map[string]string
+	terminalTabs       map[string]string
+	terminalSeq        int64
+	focusTerminalID    string
+	shuttingDown       bool
+	recoveryTimer      *time.Timer
 
 	paletteOpen             bool
 	paletteQuery            string
 	paletteIndex            int
 	settingsOpen            bool
 	settingsTab             int
+	settingsSearch          string
 	commitOpen              bool
 	commitMsg               string
 	renameOpen              bool
@@ -94,6 +113,7 @@ type app struct {
 	rewindPoints            []rewindPoint
 	rewindIndex             int
 	rewindRestoreFiles      bool
+	rewindError             string
 	messageEditID           string
 	messageEditIndex        int
 	messageEditSessionID    string
@@ -205,12 +225,22 @@ type app struct {
 	dockDragStart float32
 }
 
+type sessionShellState struct {
+	Draft        string
+	Attachments  []string
+	ThreadScroll ui.ScrollState
+	DockTab      int
+}
+
 func newFixtureApp() *app {
 	a := baseApp()
 	a.fixture = true
+	a.paper = true
+	a.dockOpen = true
 	a.projects = append([]projectGroup(nil), projectDefs...)
 	a.sessions = fixtureSessions()
 	a.activeID = "s1"
+	a.recordNavigation("chat", a.activeID)
 	return a
 }
 
@@ -224,13 +254,14 @@ func newAppWithHost(opts hostOptions) *app {
 
 func baseApp() *app {
 	return &app{
+		paper:            true,
 		providers:        append([]provider(nil), providers...),
 		showTimestamps:   true,
 		collapseThinking: true,
 		notifyDone:       true,
 		commentRow:       -1,
 		sidebarOpen:      true,
-		dockOpen:         true,
+		dockOpen:         false,
 		dockWidth:        420,
 		selectedFile:     make(map[string]int),
 		collapsedPlan:    make(map[string]bool),
@@ -274,7 +305,11 @@ func (a *app) active() *session {
 }
 
 func (a *app) selectSession(id string) {
+	if a.sessionByID(id) == nil {
+		return
+	}
 	if a.activeID == id {
+		a.recordNavigation("chat", id)
 		return
 	}
 	if a.host != nil {
@@ -284,17 +319,51 @@ func (a *app) selectSession(id string) {
 			}
 		}
 	}
-	a.activeID = id
-	a.scrollToEnd = true
-	a.sidebarDrawer = false
-	a.dockTab = 0
-	a.showPerm, a.showEnv, a.showModel = false, false, false
 	if a.messageEditID != "" {
 		a.cancelMessageEdit(true)
 	}
+	a.setActiveSession(id)
+	a.recordNavigation("chat", id)
+	a.sidebarDrawer = false
+	a.showPerm, a.showEnv, a.showModel = false, false, false
+	if s := a.active(); s != nil {
+		if s.browserTabs.TerminalActive && !s.browserTabs.ChatActive {
+			a.focusBrowserTerminal(s)
+		} else {
+			a.focusComposer = true
+		}
+	}
+	a.requestChanges(a.sessionByID(id))
 	if a.commentRow >= 0 {
 		a.cancelLineComment()
 	}
+}
+
+func (a *app) setActiveSession(id string) {
+	if a.activeID == id {
+		return
+	}
+	if a.activeID != "" {
+		if a.shellStates == nil {
+			a.shellStates = make(map[string]sessionShellState)
+		}
+		a.shellStates[a.activeID] = a.currentShellState()
+	}
+	a.activeID = id
+	a.revealSession = ""
+	if state, ok := a.shellStates[id]; ok {
+		a.draft = state.Draft
+		a.attachments = append([]string(nil), state.Attachments...)
+		a.threadScroll = ui.ScrollState{X: state.ThreadScroll.X, Y: state.ThreadScroll.Y, MaxX: state.ThreadScroll.MaxX, MaxY: state.ThreadScroll.MaxY}
+		a.dockTab = state.DockTab
+	} else {
+		a.draft = ""
+		a.attachments = nil
+		a.threadScroll = ui.ScrollState{}
+	}
+	_, restored := a.shellStates[id]
+	a.scrollToEnd = !restored
+	a.scheduleSessionRecovery()
 }
 
 func (a *app) fitDockWidth(w float32) {
@@ -320,6 +389,7 @@ func (a *app) toggleSidebar() {
 		return
 	}
 	a.sidebarOpen = !a.sidebarOpen
+	a.savePanelPreferences()
 }
 
 func (a *app) toggleDock() {
@@ -331,11 +401,20 @@ func (a *app) toggleDock() {
 		return
 	}
 	a.dockOpen = !a.dockOpen
+	a.savePanelPreferences()
 }
 
 func (a *app) openDock(tab int) {
+	a.recordNavigation("chat", a.activeID)
+	if s := a.active(); tab == 2 && s != nil && s.browserTabs.TerminalOpen && (s.Welcome || a.browserExpanded) {
+		// A terminal has one view. Return to its workspace tab instead of mounting it twice.
+		a.browserHidden = false
+		a.openBrowserTerminal(s)
+		return
+	}
 	a.dockTab = tab
 	a.dockOpen = true
+	a.savePanelPreferences()
 	if tab == 2 && a.active() != nil {
 		a.focusTerminalID = a.active().ID
 	}
@@ -348,17 +427,25 @@ func (a *app) openDock(tab int) {
 func (a *app) closeDock() {
 	a.dockOpen = false
 	a.dockDrawer = false
+	a.savePanelPreferences()
 }
 
 func (a *app) newSession() {
 	g := a.defaultProject()
 	if active := a.active(); active != nil {
-		g = a.projectByKey(active.Project)
+		if current := a.projectByKey(active.Project); !a.projectHidden(current) {
+			g = current
+		}
 	}
 	a.newSessionFor(g)
 }
 
 func (a *app) defaultProject() projectGroup {
+	for _, g := range a.projects {
+		if !a.projectHidden(g) {
+			return g
+		}
+	}
 	if len(a.projects) > 0 {
 		return a.projects[0]
 	}
@@ -394,32 +481,22 @@ func (a *app) newSessionFor(g projectGroup) {
 		Context:  contextInfo{Limit: 512000, Skills: 2, MCP: 3, Plugins: 2},
 	}
 	a.sessions = append([]*session{s}, a.sessions...)
-	a.activeID = s.ID
-	a.filter = 0
-	a.search = ""
-	a.draft = ""
-	a.attachments = nil
-	a.slashOpen, a.mentionOpen = false, false
-	a.cancelMessageEdit(false)
-	a.sidebarDrawer = false
-	delete(a.collapsedGroups, g.Key)
-	a.openDock(3)
-	a.scrollToEnd = true
-	a.focusComposer = true
+	a.activatePrepared(s, g)
 }
 
 func (a *app) activatePrepared(s *session, g projectGroup) {
-	a.activeID = s.ID
+	if a.messageEditID != "" {
+		a.cancelMessageEdit(true)
+	}
+	a.setActiveSession(s.ID)
+	a.recordNavigation("chat", s.ID)
+	a.closeDock()
 	a.filter = 0
 	a.search = ""
-	a.draft = ""
-	a.attachments = nil
 	a.slashOpen, a.mentionOpen = false, false
 	a.cancelMessageEdit(false)
 	a.sidebarDrawer = false
 	delete(a.collapsedGroups, g.Key)
-	a.openDock(3)
-	a.scrollToEnd = true
 	a.focusComposer = true
 }
 
@@ -427,11 +504,15 @@ func (a *app) openWorkspace(path string) {
 	if a.host == nil || path == "" {
 		return
 	}
-	saveWorkspace(path)
-	g := a.host.ensureProject(a, path, false)
+	g, err := a.registerWorkspace(path)
+	if err != nil {
+		a.pendingToast = "Open project: " + err.Error()
+		return
+	}
+	saveWorkspace(g.CWD)
 	var latest *session
 	for _, s := range a.sessions {
-		if s.Project != g.Key {
+		if s.Project != g.Key || a.sessionFlags[s.ID].Archived {
 			continue
 		}
 		if latest == nil || s.Modified > latest.Modified {
@@ -497,24 +578,29 @@ func (a *app) deleteSession(id string) {
 		}
 	}
 	activeRemoved := false
+	failed := make(map[string]bool)
 	out := a.sessions[:0]
 	for _, s := range a.sessions {
 		if !remove[s.ID] {
 			out = append(out, s)
 			continue
 		}
-		activeRemoved = activeRemoved || a.activeID == s.ID
-		a.closeTerminal(s.ID)
-		delete(a.terminalTabs, s.ID)
-		delete(a.selectedFile, s.ID)
 		if a.host != nil {
 			if s.Status == "running" || s.Status == "awaiting" {
 				a.host.abort(s)
 			}
 			if err := a.host.deleteSession(a, s); err != nil {
+				failed[s.ID] = true
 				a.pendingToast = "Delete: " + err.Error()
+				out = append(out, s)
+				continue
 			}
 		}
+		activeRemoved = activeRemoved || a.activeID == s.ID
+		a.closeBrowser(s)
+		a.closeTerminal(s.ID)
+		delete(a.terminalTabs, s.ID)
+		delete(a.selectedFile, s.ID)
 	}
 	a.sessions = out
 	if activeRemoved || a.active() == nil {
@@ -528,13 +614,41 @@ func (a *app) deleteSession(id string) {
 		} else if a.host != nil {
 			a.newSessionFor(a.defaultProject())
 		}
+		a.draft = ""
+		a.attachments = nil
+		a.threadScroll = ui.ScrollState{}
+		if state, ok := a.shellStates[a.activeID]; ok {
+			a.draft, a.attachments, a.threadScroll, a.dockTab = state.Draft, append([]string(nil), state.Attachments...), state.ThreadScroll, state.DockTab
+		}
 		a.scrollToEnd = true
+		a.recordNavigation("chat", a.activeID)
+	}
+	for removedID := range remove {
+		if !failed[removedID] {
+			delete(a.shellStates, removedID)
+			delete(a.sessionFlags, removedID)
+			if a.host != nil {
+				a.host.mu.Lock()
+				delete(a.host.alwaysAllowed, removedID)
+				a.host.mu.Unlock()
+			}
+		}
+	}
+	if a.host != nil {
+		if err := a.host.savePreferences(a); err != nil {
+			a.pendingToast = "Session deleted; saving preferences: " + err.Error()
+		}
+		a.saveSessionRecovery()
 	}
 }
 
 func (a *app) send(raw string) {
 	s := a.active()
 	if s == nil {
+		return
+	}
+	if a.sessionFlags[s.ID].Archived {
+		a.pendingToast = "Restore this chat before sending a message"
 		return
 	}
 	text := strings.TrimSpace(raw)
@@ -551,55 +665,58 @@ func (a *app) send(raw string) {
 	}
 	attachments := append([]string(nil), a.attachments...)
 	a.showPerm, a.showEnv, a.showModel = false, false, false
+	commandDraft := a.draft
 	if cmd != "" {
 		a.draft = ""
-		a.attachments = nil
 	}
+	handledCommand := true
 	switch cmd {
 	case "/plan":
 		a.openDock(1)
-		return
 	case "/diff", "/review":
 		a.openDock(0)
-		return
 	case "/context":
 		a.openDock(3)
-		return
 	case "/terminal":
 		a.openDock(2)
-		return
 	case "/model":
 		a.showModel = true
 		a.modelQuery = ""
-		return
 	case "/settings":
-		a.settingsOpen = true
-		return
+		a.openPage("settings")
 	case "/compact":
 		a.compact()
-		return
 	case "/approve":
 		if b := s.pendingApproval(); b != nil {
 			a.resolveApproval(s, b, "approved")
 		}
-		return
 	case "/clear":
+		a.attachments = nil
 		if a.host != nil {
 			a.newSessionFor(a.projectByKey(s.Project))
-			return
+		} else {
+			s.Messages = nil
+			a.scrollToEnd = true
 		}
-		s.Messages = nil
-		a.scrollToEnd = true
+	default:
+		handledCommand = false
+	}
+	if handledCommand {
+		a.scheduleSessionRecovery()
 		return
+	}
+	if cmd != "" {
+		a.draft = commandDraft
 	}
 
 	if a.host != nil && s.Real {
+		draft := a.draft
+		a.draft, a.attachments = "", nil
 		if err := a.host.send(a, s, text, attachments); err != nil {
+			a.draft, a.attachments = draft, attachments
 			a.pendingToast = "Send failed: " + err.Error()
 			return
 		}
-		a.draft = ""
-		a.attachments = nil
 		return
 	}
 	a.draft = ""
@@ -713,6 +830,7 @@ func (a *app) rewindSession(s *session) {
 	a.rewindPoints = points
 	a.rewindIndex = 0
 	a.rewindRestoreFiles = points[0].Snapshot
+	a.rewindError = ""
 	a.rewindOpen = true
 }
 
@@ -743,17 +861,19 @@ func (a *app) confirmRewind() {
 		return
 	}
 	point := a.rewindPoints[a.rewindIndex]
-	a.rewindOpen = false
+	a.rewindError = ""
 	if a.host != nil && s.Real {
 		restoreFiles := a.rewindRestoreFiles && point.Snapshot
 		if err := a.host.rewindTo(a, s, point.EntryID, point.Label, restoreFiles, point.SnapshotKey); err != nil {
-			a.pendingToast = "Rewind: " + err.Error()
+			a.rewindError = err.Error()
 			return
 		}
+		a.rewindOpen = false
 		a.scrollToEnd = true
 		a.pendingToast = "Rewound to checkpoint"
 		return
 	}
+	a.rewindOpen = false
 	if point.MessageIndex < 0 || point.MessageIndex > len(s.Messages) {
 		return
 	}
@@ -903,11 +1023,19 @@ func (a *app) selectedFileIndex(s *session) int {
 }
 
 func (a *app) setTheme(paper bool) {
+	previous := a.paper
 	a.paper = paper
+	if a.host != nil {
+		if err := a.host.savePreferences(a); err != nil {
+			a.paper = previous
+			a.pendingToast = "Desktop settings: " + err.Error()
+			return
+		}
+	}
 	if a.win != nil {
 		bg := "#0a0a0b"
 		if paper {
-			bg = "#faf9f5"
+			bg = "#f5f5f5"
 		}
 		_ = a.win.SetBackgroundColor(bg)
 	}
@@ -934,6 +1062,7 @@ func (a *app) visibleSessions() []*session {
 		}
 		out = append(out, s)
 	}
+	sort.SliceStable(out, func(i, j int) bool { return a.sessionLess(out[i], out[j]) })
 	return out
 }
 
@@ -951,22 +1080,21 @@ func (a *app) sessionSearchText(s *session) string {
 	b.WriteString(s.Note)
 	for _, m := range s.Messages {
 		b.WriteByte(' ')
-		b.WriteString(m.Text)
-		for _, block := range m.Blocks {
-			b.WriteByte(' ')
-			b.WriteString(block.Text)
-			b.WriteByte(' ')
-			b.WriteString(block.Title)
-			b.WriteByte(' ')
-			b.WriteString(block.Output)
-			b.WriteByte(' ')
-			b.WriteString(block.Command)
-		}
+		b.WriteString(messageSearchText(m))
 	}
+	b.WriteByte(' ')
+	b.WriteString(a.savedTranscriptText(s))
 	return b.String()
 }
 
 func (a *app) matchesFilter(s *session) bool {
+	archived := a.sessionFlags[s.ID].Archived
+	if a.filter == 3 {
+		return archived
+	}
+	if archived {
+		return false
+	}
 	switch a.filter {
 	case 1:
 		return s.Status == "running" || s.Status == "awaiting"
@@ -977,8 +1105,11 @@ func (a *app) matchesFilter(s *session) bool {
 }
 
 func (a *app) filterCounts() (all, active, review int) {
-	all = len(a.sessions)
 	for _, s := range a.sessions {
+		if a.sessionFlags[s.ID].Archived {
+			continue
+		}
+		all++
 		if s.Status == "running" || s.Status == "awaiting" {
 			active++
 		}
@@ -1057,14 +1188,16 @@ func (a *app) paletteItems() []paletteItem {
 		{Title: "New session", Detail: "Start a fresh thread", Key: "⌘N", Icon: "plus", Run: a.newSession},
 		{Title: "Toggle sidebar", Detail: "Sessions and projects", Key: "⌘B", Icon: "panel-left", Run: a.toggleSidebar},
 		{Title: "Toggle review dock", Detail: "Changes, plan, terminal, context", Key: "⌘J", Icon: "panel-right", Run: a.toggleDock},
-		{Title: "Open project folder", Detail: "Add a workspace to the sidebar", Key: "⌘O", Icon: "folder", Run: a.pickProject},
-		{Title: "Settings", Detail: "Models, appearance, shortcuts", Key: "⌘,", Icon: "settings", Run: func() { a.settingsOpen = true }},
+		{Title: "Open project folder", Detail: "Use an existing folder", Key: "⌘O", Icon: "folder", Run: a.pickProject},
+		{Title: "Manage projects", Detail: "Chats and local workspaces", Icon: "folder", Run: func() { a.openPage("projects") }},
+		{Title: "Start from scratch", Detail: "Create a project folder", Icon: "folder-plus", Run: a.startProject},
+		{Title: "Settings", Detail: "Models, appearance, shortcuts", Key: "⌘,", Icon: "settings", Run: func() { a.openPage("settings") }},
 		{Title: "Open changes", Detail: "Review the active workspace", Key: "⇧⌘D", Icon: "diff", Run: func() { a.openDock(0) }},
-		{Title: "Open plan", Detail: "Steps for this session", Key: "", Icon: "list-checks", Run: func() { a.openDock(1) }},
+		{Title: "Open plan", Detail: "Steps for this session", Key: "⇧⌘P", Icon: "list-checks", Run: func() { a.openDock(1) }},
 		{Title: "Open terminal", Detail: "Session shell output", Key: "", Icon: "terminal", Run: func() { a.openDock(2) }},
 		{Title: "Compact context", Detail: "Drop stale tool results", Key: "", Icon: "compress", Run: a.compact},
 		{Title: "Use Moss theme", Detail: "Dark ink and green", Key: "", Icon: "moon", Run: func() { a.setTheme(false) }},
-		{Title: "Use Paper theme", Detail: "Warm light surface", Key: "", Icon: "sun", Run: func() { a.setTheme(true) }},
+		{Title: "Use Neutral theme", Detail: "Light neutral surfaces", Key: "", Icon: "sun", Run: func() { a.setTheme(true) }},
 	}
 	for _, s := range a.sessions {
 		ss := s

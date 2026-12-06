@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -26,35 +27,49 @@ type hostOptions struct {
 }
 
 type desktopHost struct {
-	mu              sync.Mutex
-	app             *app
-	agentDir        string
-	initialCWD      string
-	trusted         bool
-	sync            bool
-	closed          bool
-	services        map[string]*sdk.AgentSessionServices
-	engines         map[string]*sessionEngine
-	pending         map[string]*pendingApproval
-	changesPending  map[string]bool
-	worktrees       map[string]worktreeRecord
-	trustedProjects map[string]bool
-	disabledSkills  map[string]bool
-	defaultMdl      string
-	thinking        string
-	defaultApproval string
+	recoveryMu        sync.Mutex
+	recoveryErr       error
+	recoveredPrompts  map[string][]desktopPrompt
+	recoveredInFlight map[string]*desktopPrompt
+	mu                sync.Mutex
+	app               *app
+	agentDir          string
+	initialCWD        string
+	trusted           bool
+	sync              bool
+	closed            bool
+	services          map[string]*sdk.AgentSessionServices
+	engines           map[string]*sessionEngine
+	pending           map[string]*pendingApproval
+	changesPending    map[string]bool
+	worktrees         map[string]worktreeRecord
+	trustedProjects   map[string]bool
+	disabledSkills    map[string]bool
+	disabledPlugins   map[string]bool
+	managedPlugins    []managedNativePlugin
+	defaultMdl        string
+	thinking          string
+	defaultApproval   string
+	alwaysAllowed     map[string]map[string]bool
 }
 
 type sessionEngine struct {
-	id    string
-	path  string
-	rt    *sdk.Runtime
-	sess  *sdk.Session
-	unsub func()
+	id           string
+	path         string
+	rt           *sdk.Runtime
+	sess         *sdk.Session
+	unsub        func()
+	sending      bool
+	promptCancel context.CancelFunc
+	promptSeq    uint64
+	queueSaving  bool
+	prompts      []desktopPrompt // guarded by desktopHost.mu
+	inFlight     *desktopPrompt  // guarded by desktopHost.mu; also persisted until reconciled
 }
 
 type pendingApproval struct {
-	ch chan string
+	ch   chan string
+	rule string
 }
 
 func newDesktopHost(opts hostOptions) *desktopHost {
@@ -80,6 +95,7 @@ func newDesktopHost(opts hostOptions) *desktopHost {
 		trustedProjects: make(map[string]bool),
 		disabledSkills:  make(map[string]bool),
 		defaultApproval: "auto-edits",
+		alwaysAllowed:   make(map[string]map[string]bool),
 	}
 }
 
@@ -190,6 +206,9 @@ func (h *desktopHost) bootstrap(a *app) error {
 	if err := h.loadPreferences(a); err != nil {
 		a.pendingToast = "Desktop settings: " + err.Error()
 	}
+	if err := h.cleanupPendingPlugins(a); err != nil {
+		a.pendingToast = "Plugins: " + err.Error()
+	}
 	if err := h.loadProviderCatalog(a); err != nil {
 		a.pendingToast = "Models: " + err.Error()
 	}
@@ -197,7 +216,7 @@ func (h *desktopHost) bootstrap(a *app) error {
 		a.pendingToast = "Worktrees: " + err.Error()
 	}
 
-	settings := sdk.NewSettingsManager(h.initialCWD, h.agentDir)
+	settings := sdk.NewSettingsManagerWithProjectTrust(h.initialCWD, h.agentDir, h.projectTrusted(h.initialCWD))
 	if provider, id := settings.GetDefaultProvider(), settings.GetDefaultModel(); id != "" {
 		spec := id
 		if provider != "" {
@@ -211,6 +230,9 @@ func (h *desktopHost) bootstrap(a *app) error {
 		h.thinking = level
 	} else {
 		h.thinking = "high"
+	}
+	for _, project := range a.projectRegistrations() {
+		h.ensureProject(a, project.Path, false)
 	}
 	initialProject := ""
 	if h.initialCWD != "" {
@@ -250,7 +272,6 @@ func (h *desktopHost) bootstrap(a *app) error {
 				}
 			}
 		}
-		g := h.ensureProject(a, baseCWD, false)
 		name := strings.TrimSpace(info.Name)
 		if name == "" {
 			name = titleFor(info.FirstMessage)
@@ -260,7 +281,7 @@ func (h *desktopHost) bootstrap(a *app) error {
 		}
 		updated := relativeTime(info.Modified)
 		s := &session{
-			ID: info.ID, Path: info.Path, Project: g.Key, CWD: cwd, BaseCWD: baseCWD, OriginCWD: info.CWD,
+			ID: info.ID, Path: info.Path, CWD: cwd, BaseCWD: baseCWD, OriginCWD: info.CWD,
 			TrustRoot: projectTrustRoot(baseCWD), Title: name, Status: "done", Branch: branch, Env: env, Worktree: worktreeName,
 			Model: h.defaultMdl, Thinking: h.thinking, Approval: h.defaultApproval,
 			Started: relativeTime(info.Created), Updated: updated, Modified: info.Modified.UnixMilli(),
@@ -288,25 +309,51 @@ func (h *desktopHost) bootstrap(a *app) error {
 		}
 	}
 
+	recoveredActive, recoveryErr := h.loadSessionRecovery(a)
+	if recoveryErr != nil {
+		a.pendingToast = "Draft recovery: " + recoveryErr.Error()
+	}
+	for _, s := range a.sessions {
+		s.Project = h.ensureProject(a, s.BaseCWD, false).Key
+	}
 	if len(a.sessions) == 0 {
 		g := h.projectFor(h.initialCWD)
 		s, err := h.newSession(a, g)
 		if err != nil {
 			return err
 		}
-		a.activeID = s.ID
+		a.setActiveSession(s.ID)
 		return nil
 	}
-	active := a.sessions[0]
-	if initialProject != "" {
+	active := a.sessionByID(recoveredActive)
+	if active != nil && a.sessionFlags[active.ID].Archived {
+		active = nil
+	}
+	for _, s := range a.sessions {
+		if active != nil {
+			break
+		}
+		if !a.sessionFlags[s.ID].Archived && (initialProject == "" || s.Project == initialProject) {
+			active = s
+			break
+		}
+	}
+	if active == nil {
 		for _, s := range a.sessions {
-			if s.Project == initialProject {
+			if !a.sessionFlags[s.ID].Archived {
 				active = s
 				break
 			}
 		}
 	}
-	a.activeID = active.ID
+	if active == nil {
+		var err error
+		active, err = h.newSession(a, h.projectFor(h.initialCWD))
+		if err != nil {
+			return err
+		}
+	}
+	a.setActiveSession(active.ID)
 	if _, err := h.ensureEngine(a, active); err != nil {
 		active.Status = "error"
 		active.Note = "could not load · " + err.Error()
@@ -430,8 +477,15 @@ func projectKey(base string) string {
 
 func (h *desktopHost) ensureProject(a *app, cwd string, makeDefault bool) projectGroup {
 	cwd = filepath.Clean(cwd)
+	if a.projectRegistry == nil {
+		a.projectRegistry = make(map[string]projectRegistration)
+	}
+	identity := projectPathKey(cwd)
+	if _, ok := a.projectRegistry[identity]; !ok {
+		a.projectRegistry[identity] = projectRegistration{Path: cwd}
+	}
 	for _, g := range a.projects {
-		if g.CWD == cwd {
+		if projectPathKey(g.CWD) == identity {
 			return g
 		}
 	}
@@ -476,10 +530,9 @@ func (h *desktopHost) servicesFor(cwd string) (*sdk.AgentSessionServices, error)
 		}
 	}
 	h.mu.Unlock()
-	svcs, err := sdk.CreateAgentSessionServices(sdk.CreateAgentSessionServicesOptions{
-		CWD: cwd, AgentDir: h.agentDir, ProjectTrusted: h.projectTrusted(cwd),
-		DisabledSkills: disabledSkills,
-	})
+	options := h.nativePluginOptions(cwd)
+	options.DisabledSkills = disabledSkills
+	svcs, err := sdk.CreateAgentSessionServices(options)
 	if err != nil {
 		return nil, err
 	}
@@ -543,18 +596,40 @@ func (h *desktopHost) newSession(a *app, g projectGroup) (*session, error) {
 		TrustRoot: projectTrustRoot(cwd), Title: "Untitled session", Status: "idle", Branch: gitBranch(cwd), Env: "Local",
 		Model: model.Provider + "/" + model.ID, ModelName: model.Name, ModelLimit: model.ContextWindow,
 		Thinking: string(sess.ThinkingLevel()), Approval: h.defaultApproval,
-		Started: "now", Updated: "now", Modified: time.Now().UnixMilli(), Welcome: true, Real: true,
+		Started: "now", Updated: "now", Modified: time.Now().UnixMilli(), Welcome: true, Real: true, Unpersisted: true,
 	}
 	a.applyModelFields(s)
 	a.sessions = append([]*session{s}, a.sessions...)
 	engine := &sessionEngine{id: sess.ID(), path: sess.File(), rt: rt, sess: sess}
 	h.addEngine(a, s, engine)
 	a.refreshCapabilities(s)
+	a.requestChanges(s)
 	return s, nil
 }
 
 func (h *desktopHost) addEngine(a *app, s *session, e *sessionEngine) {
 	h.mu.Lock()
+	queued := append([]desktopPrompt(nil), h.recoveredPrompts[e.id]...)
+	inFlight := h.recoveredInFlight[e.id]
+	delete(h.recoveredPrompts, e.id)
+	delete(h.recoveredInFlight, e.id)
+	h.mu.Unlock()
+	if inFlight != nil {
+		if inFlight.DeliveryToken == "" {
+			queued = append([]desktopPrompt{*inFlight}, queued...)
+		} else if recorded, err := e.sess.HasRecordedDelivery(inFlight.DeliveryToken); err != nil {
+			e.inFlight = inFlight
+		} else if !recorded {
+			queued = append([]desktopPrompt{*inFlight}, queued...)
+		}
+	}
+	h.mu.Lock()
+	e.prompts = append(e.prompts, queued...)
+	for _, prompt := range e.prompts {
+		if prompt.ID > e.promptSeq {
+			e.promptSeq = prompt.ID
+		}
+	}
 	h.engines[e.id] = e
 	h.mu.Unlock()
 	e.unsub = e.sess.Subscribe(func(ev sdk.Event) {
@@ -585,6 +660,16 @@ func (h *desktopHost) ensureEngine(a *app, s *session) (*sessionEngine, error) {
 	if e != nil {
 		return e, nil
 	}
+	e, err := h.resumeEngineFor(s)
+	if err != nil {
+		return nil, err
+	}
+	h.addEngine(a, s, e)
+	h.hydrate(a, s, e.sess)
+	return e, nil
+}
+
+func (h *desktopHost) resumeEngineFor(s *session) (*sessionEngine, error) {
 	if s.Path == "" {
 		return nil, errors.New("session has no file")
 	}
@@ -597,14 +682,27 @@ func (h *desktopHost) ensureEngine(a *app, s *session) (*sessionEngine, error) {
 	if err != nil {
 		return nil, err
 	}
+	_, statErr := os.Stat(s.Path)
 	sess, err := rt.ResumeSession(s.Path)
 	if err != nil {
 		return nil, err
 	}
-	e = &sessionEngine{id: sess.ID(), path: sess.File(), rt: rt, sess: sess}
-	h.addEngine(a, s, e)
-	h.hydrate(a, s, sess)
-	return e, nil
+	if errors.Is(statErr, os.ErrNotExist) {
+		model, err := sdk.BuildModel(s.Model, svcs)
+		if err != nil {
+			sess.Dispose()
+			return nil, err
+		}
+		if err := sess.SetModel(model); err != nil {
+			sess.Dispose()
+			return nil, err
+		}
+		if err := sess.SetThinkingLevel(sdk.ThinkingLevel(s.Thinking)); err != nil {
+			sess.Dispose()
+			return nil, err
+		}
+	}
+	return &sessionEngine{id: sess.ID(), path: sess.File(), rt: rt, sess: sess}, nil
 }
 
 func (h *desktopHost) hydrate(a *app, s *session, sess *sdk.Session) {
@@ -636,6 +734,7 @@ func (h *desktopHost) hydrate(a *app, s *session, sess *sdk.Session) {
 	a.applyModelFields(s)
 	a.renderSDKMessages(s, sess, nil)
 	a.updateRealUsage(s, sess)
+	a.requestChanges(s)
 	switch reason := lastStopReason(sess.Messages()); reason {
 	case sdk.StopError:
 		s.Status = "error"
@@ -648,9 +747,19 @@ func (h *desktopHost) hydrate(a *app, s *session, sess *sdk.Session) {
 	default:
 		s.Status = "done"
 	}
+	if len(h.queuedPrompts(s)) > 0 {
+		s.Status = "paused"
+	}
 }
 
 func (h *desktopHost) send(a *app, s *session, text string, attachments []string) error {
+	return h.sendWithImages(a, s, text, attachments, nil, nil)
+}
+
+func (h *desktopHost) sendWithImages(a *app, s *session, text string, attachments []string, retainedImages []sdk.ImageAttachment, details json.RawMessage) error {
+	if s == nil || a.sessionFlags[s.ID].Archived {
+		return errors.New("restore this chat before sending a message")
+	}
 	loaded, err := loadHostAttachments(attachments)
 	if err != nil {
 		return err
@@ -662,33 +771,65 @@ func (h *desktopHost) send(a *app, s *session, text string, attachments []string
 	if e == nil {
 		return errors.New("session is not backed by the SDK")
 	}
+	previousWelcome, previousTitle := s.Welcome, s.Title
 	s.Welcome = false
 	if strings.HasPrefix(s.Title, "Untitled") {
 		s.Title = titleFor(text)
 	}
-	_ = h.captureCheckpoint(s, e.sess.LeafID())
 	prompt := text
-	var images []sdk.ImageAttachment
+	images := append([]sdk.ImageAttachment(nil), retainedImages...)
 	if len(loaded) > 0 {
-		var lines []string
+		var lines, paths []string
 		for _, item := range loaded {
 			lines = append(lines, "- "+item.Path)
+			paths = append(paths, item.Path)
 			if item.Image != nil {
 				images = append(images, *item.Image)
 			}
 		}
 		prompt += "\n\nAttached files:\n" + strings.Join(lines, "\n")
+		details, _ = json.Marshal(desktopUserInput{Type: "desktop-input", Text: text, Attachments: paths})
 	}
-	s.Messages = append(s.Messages, message{Role: "user", Time: "now", Text: text, Attachments: append([]string(nil), attachments...)})
-	s.Status = "running"
+	deliveryToken, err := newDeliveryToken()
+	if err != nil {
+		s.Welcome, s.Title = previousWelcome, previousTitle
+		return err
+	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		s.Welcome, s.Title = previousWelcome, previousTitle
+		return errors.New("desktop host is closed")
+	}
+	e.queueSaving = true
+	e.promptSeq++
+	promptID := e.promptSeq
+	e.prompts = append(e.prompts, desktopPrompt{
+		ID: promptID, DeliveryToken: deliveryToken, Text: text, Prompt: prompt,
+		Attachments: append([]string(nil), attachments...), Images: images,
+		MessageDetails: append(json.RawMessage(nil), details...),
+	})
+	h.mu.Unlock()
+	if err := h.saveSessionRecovery(a); err != nil {
+		h.mu.Lock()
+		for index, queued := range e.prompts {
+			if queued.ID == promptID {
+				e.prompts = append(e.prompts[:index], e.prompts[index+1:]...)
+				break
+			}
+		}
+		e.queueSaving = false
+		h.mu.Unlock()
+		s.Welcome, s.Title = previousWelcome, previousTitle
+		return fmt.Errorf("save queued message: %w", err)
+	}
+	h.mu.Lock()
+	e.queueSaving = false
+	h.mu.Unlock()
+	h.startPrompts(a, s, e)
 	s.Updated = "now"
 	s.Modified = time.Now().UnixMilli()
-	a.scrollToEnd = true
-	go func() {
-		if err := e.sess.Prompt(context.Background(), prompt, sdk.PromptOptions{Images: images}); err != nil {
-			h.dispatch(a, s, e, sdk.Event{Type: "host_error", Result: err.Error()})
-		}
-	}()
+	a.followSession(s)
 	return nil
 }
 
@@ -696,6 +837,12 @@ func (h *desktopHost) abort(s *session) {
 	e := h.engine(s)
 	if e == nil {
 		return
+	}
+	h.mu.Lock()
+	cancel := e.promptCancel
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 	_ = e.sess.Abort(context.Background())
 }
@@ -711,13 +858,23 @@ func (h *desktopHost) engine(s *session) *sessionEngine {
 
 func (h *desktopHost) resolveApproval(a *app, s *session, b *block, decision string) {
 	h.mu.Lock()
-	p := h.pending[b.CallID]
-	delete(h.pending, b.CallID)
+	key := s.ID + "\x00" + b.CallID
+	p := h.pending[key]
+	delete(h.pending, key)
+	if decision == "always" && s != nil && p != nil && p.rule != "" {
+		if h.alwaysAllowed == nil {
+			h.alwaysAllowed = make(map[string]map[string]bool)
+		}
+		if h.alwaysAllowed[s.ID] == nil {
+			h.alwaysAllowed[s.ID] = make(map[string]bool)
+		}
+		h.alwaysAllowed[s.ID][p.rule] = true
+	}
 	h.mu.Unlock()
 	if decision == "always" {
-		s.Approval = "auto"
 		decision = "approved"
 	}
+
 	b.Approval = decision
 	for i := range s.Approvals {
 		if s.Approvals[i].CallID == b.CallID {
@@ -740,6 +897,9 @@ func (h *desktopHost) resolveApproval(a *app, s *session, b *block, decision str
 
 func (h *desktopHost) approvalFunc(sessionID *string) sdk.ToolApprovalFunc {
 	return func(ctx context.Context, req sdk.ToolApprovalRequest) (sdk.ToolApprovalDecision, error) {
+		if err := ctx.Err(); err != nil {
+			return sdk.ToolApprovalDecision{Allow: false, Reason: err.Error()}, err
+		}
 		var mode string
 		h.onMain(func() {
 			if s := h.app.sessionByID(*sessionID); s != nil {
@@ -750,12 +910,17 @@ func (h *desktopHost) approvalFunc(sessionID *string) sdk.ToolApprovalFunc {
 		if block != "" {
 			return sdk.ToolApprovalDecision{Allow: false, Reason: block}, nil
 		}
-		if allow {
+		rule := approvalRule(req)
+		h.mu.Lock()
+		allowed := h.alwaysAllowed[*sessionID][rule]
+		h.mu.Unlock()
+		if allow || allowed {
 			return sdk.ToolApprovalDecision{Allow: true}, nil
 		}
 		ch := make(chan string, 1)
+		key := *sessionID + "\x00" + req.ToolCallID
 		h.mu.Lock()
-		h.pending[req.ToolCallID] = &pendingApproval{ch: ch}
+		h.pending[key] = &pendingApproval{ch: ch, rule: rule}
 		h.mu.Unlock()
 		h.onMain(func() {
 			if s := h.app.sessionByID(*sessionID); s != nil {
@@ -767,7 +932,7 @@ func (h *desktopHost) approvalFunc(sessionID *string) sdk.ToolApprovalFunc {
 			return sdk.ToolApprovalDecision{Allow: decision == "approved", Reason: "Denied in the desktop host"}, nil
 		case <-ctx.Done():
 			h.mu.Lock()
-			delete(h.pending, req.ToolCallID)
+			delete(h.pending, key)
 			h.mu.Unlock()
 			h.onMain(func() {
 				if s := h.app.sessionByID(*sessionID); s != nil {
@@ -854,6 +1019,14 @@ func approvalCommand(req sdk.ToolApprovalRequest) string {
 	return req.ToolName
 }
 
+func approvalRule(req sdk.ToolApprovalRequest) string {
+	args, err := json.Marshal(req.Args)
+	if err != nil {
+		return ""
+	}
+	return req.CWD + "\x00" + req.ToolName + "\x00" + string(args)
+}
+
 func approvalRisk(tool string) string {
 	switch tool {
 	case "bash", "powershell":
@@ -873,9 +1046,11 @@ func toolLabel(name string) string {
 }
 
 func (h *desktopHost) closeHost() {
+	h.recoveryMu.Lock()
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
+		h.recoveryMu.Unlock()
 		return
 	}
 	h.closed = true
@@ -893,6 +1068,7 @@ func (h *desktopHost) closeHost() {
 	}
 	h.pending = map[string]*pendingApproval{}
 	h.mu.Unlock()
+	h.recoveryMu.Unlock()
 	for _, p := range pending {
 		select {
 		case p.ch <- "denied":
@@ -922,7 +1098,15 @@ func (a *app) sessionByID(id string) *session {
 }
 
 func (a *app) closeHost() {
+	if a.shuttingDown {
+		return
+	}
 	a.shuttingDown = true
+	if a.recoveryTimer != nil {
+		a.recoveryTimer.Stop()
+	}
+	a.saveSessionRecovery()
+	a.closeBrowsers()
 	a.closeTerminals()
 	if a.host != nil {
 		a.host.closeHost()

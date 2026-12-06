@@ -10,11 +10,11 @@ import (
 )
 
 func (a *app) overlays(c *ui.Context, s *session) {
+	if a.destination() == "search" {
+		a.searchDialog(c)
+	}
 	if a.paletteOpen {
 		a.palette(c)
-	}
-	if a.settingsOpen {
-		a.settings(c, s)
 	}
 	if a.commitOpen {
 		a.commitDialog(c, s)
@@ -161,100 +161,58 @@ func (a *app) palette(c *ui.Context) {
 	})
 }
 
-func (a *app) settings(c *ui.Context, s *session) {
-	p := a.pal()
-	ui.DialogBase(c, &a.settingsOpen, func(back, panel ui.Element) {
-		back.Background(ui.RGBA(0, 0, 0, 0.48))
-		panel.Width(880).Height(610).Padding(0).Radius(12).
-			Border(1, p.lineStrong).Background(p.sidebar).Clip()
-		ui.Column(c).FillWidth().FillHeight().Children(func() {
-			head := ui.Row(c).FillWidth().Height(66).Padding(0, 20).Gap(12).
-				BorderWidth(0, 0, 1, 0).BorderColor(p.line).AlignItems(ui.Center)
-			head.Children(func() {
-				ui.Column(c).Gap(2).Grow(1).Children(func() {
-					ui.Text(c, "NULO DESKTOP").Font("monospace").FontSize(9).TextColor(p.accent2).LetterSpacing(0.8)
-					ui.Text(c, "Settings").FontSize(20).FontWeight(600).TextColor(p.text)
-				})
-				a.iconButton(c, "x", "Close settings", false, func() { a.settingsOpen = false })
-			})
-			body := ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch)
-			body.Children(func() {
-				a.settingsNav(c)
-				content := ui.Scroll(c).Grow(1).MinHeight(0).Padding(22, 24)
-				content.Children(func() {
-					switch a.settingsTab {
-					case 0:
-						a.settingsGeneral(c, s)
-					case 1:
-						a.settingsProviders(c, s)
-					case 2:
-						a.settingsCapabilities(c, s)
-					case 3:
-						a.settingsAppearance(c)
-					case 4:
-						a.settingsShortcuts(c)
-					case 5:
-						a.settingsAbout(c)
-					}
-				})
-			})
-			foot := ui.Row(c).FillWidth().Height(48).Padding(0, 18).Gap(10).
-				BorderWidth(1, 0, 0, 0).BorderColor(p.line).AlignItems(ui.Center)
-			foot.Children(func() {
-				ui.Text(c, "Preferences apply immediately. Sessions and workspace files stay local.").
-					Font("monospace").FontSize(9).TextColor(p.text4).Grow(1)
-				if a.primaryButton(c, "Done", "").Clicked() {
-					a.settingsOpen = false
-				}
-			})
-		})
-	})
-}
-
-func (a *app) settingsNav(c *ui.Context) {
-	p := a.pal()
-	items := []struct {
-		label string
-		icon  string
-	}{
-		{"General", "settings"},
-		{"Providers & models", "sparkles"},
-		{"Capabilities", "plug"},
-		{"Appearance", "sun"},
-		{"Shortcuts", "keyboard"},
-		{"About", "info"},
+func (a *app) settingsContent(c *ui.Context, s *session) {
+	switch a.settingsTab {
+	case 0:
+		a.settingsGeneral(c, s)
+	case 1:
+		a.settingsProviders(c, s)
+	case 2:
+		a.settingsCapabilities(c, s)
+	case 3:
+		a.settingsAppearance(c)
+	case 4:
+		a.settingsShortcuts(c)
+	case 5:
+		a.settingsAbout(c)
+	case 6:
+		a.settingsAgent(c, s)
+	case 7:
+		a.settingsPersonalization(c, s)
+	case 8:
+		a.settingsGit(c, s)
+	case 9:
+		a.settingsWorktrees(c, s)
+	case 10:
+		a.settingsHooks(c, s)
+	case 11:
+		a.settingsUsage(c, s)
+	case 12:
+		a.settingsData(c, s)
+	case settingsNotifications:
+		a.settingsNotificationsPage(c)
+	case settingsVoice:
+		a.settingsUnavailable(c, "Voice", "Voice input and output are not implemented.")
+	case settingsMiniPets:
+		a.settingsUnavailable(c, "Mini & Pets", "Mini windows and desktop pets are not implemented.")
+	case settingsComputerUse:
+		a.settingsUnavailable(c, "Computer use", "Desktop automation is not implemented.")
+	case settingsBrowser:
+		a.settingsBrowserPage(c)
+	case settingsArchivedChats:
+		a.settingsArchivedPage(c)
 	}
-	nav := ui.Column(c).Width(192).Shrink(0).FillHeight().Padding(10, 9).
-		BorderWidth(0, 1, 0, 0).BorderColor(p.line).Gap(2)
-	nav.Children(func() {
-		for i, item := range items {
-			idx := i
-			b := ui.ButtonBase(c).FillWidth().Height(34).Padding(0, 9).Gap(8).Radius(6).
-				Justify(ui.Start).Label(item.label)
-			if a.settingsTab == i {
-				b.Background(p.accentSoft)
-			} else if b.Hovered() {
-				b.Background(p.hover)
-			}
-			if b.Clicked() {
-				a.settingsTab = i
-			}
-			b.Children(func() {
-				color := p.text4
-				if a.settingsTab == idx {
-					color = p.accent
-				}
-				a.icon(c, item.icon, 13, color)
-				ui.Text(c, item.label).FontSize(12).TextColor(chooser(a.settingsTab == idx, p.text, p.text3)).SingleLine()
-			})
-		}
-	})
 }
 
 func (a *app) settingsGeneral(c *ui.Context, s *session) {
 	p := a.pal()
 	a.settingsHeading(c, "General", "Defaults for new sessions in this window.")
-	a.settingsGroup(c, "Workspace", func() {
+	a.settingsGroup(c, "Permissions", func() {
+		a.settingRow(c, "Default permission", approvalLabel(s.Approval), func() {
+			a.permissionChoices(c, s)
+		})
+	})
+	a.settingsGroup(c, "General", func() {
 		workspace := "~/Downloads/nulo · main"
 		if s.CWD != "" {
 			workspace = s.CWD + " · " + s.Branch
@@ -280,9 +238,6 @@ func (a *app) settingsGeneral(c *ui.Context, s *session) {
 		}
 		a.settingRow(c, "Default model", s.modelName(), func() {
 			ui.Text(c, a.providerLabel(s.modelProvider())).Font("monospace").FontSize(10).TextColor(p.text4)
-		})
-		a.settingRow(c, "Default permission", approvalLabel(s.Approval), func() {
-			a.permissionChoices(c, s)
 		})
 		a.settingRow(c, "Default thinking", s.thinkingName(), func() {
 			a.thinkingChoices(c, s)
@@ -328,11 +283,6 @@ func (a *app) settingsGeneral(c *ui.Context, s *session) {
 				a.toggleCollapseThinking()
 			}
 		})
-		a.settingRow(c, "Desktop notifications", "Notify when a turn finishes in the background", func() {
-			if a.smallButton(c, chooser(a.notifyDone, "On", "Off")).Clicked() {
-				a.toggleNotifications()
-			}
-		})
 	})
 }
 
@@ -364,7 +314,11 @@ func (a *app) settingRow(c *ui.Context, title, desc string, control func()) {
 			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.text2)
 			ui.Text(c, desc).FontSize(11).TextColor(p.text4).SingleLine()
 		})
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(control)
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			if control != nil {
+				control()
+			}
+		})
 	})
 }
 
@@ -478,8 +432,11 @@ func (a *app) settingsProviders(c *ui.Context, s *session) {
 						row.Background(p.surface2)
 					}
 					if row.Clicked() {
-						a.setDefaultModel(s, id)
-						a.pendingToast = "Default model: " + m.Name
+						if err := a.setDefaultModel(s, id); err != nil {
+							a.pendingToast = "Default model: " + err.Error()
+						} else {
+							a.pendingToast = "Default model: " + m.Name
+						}
 					}
 					row.Children(func() {
 						a.icon(c, "sparkles", 13, chooser(defaultSpec == id, p.accent2, p.text4))
@@ -590,7 +547,7 @@ func (a *app) apiKeyDialog(c *ui.Context) {
 
 func (a *app) settingsCapabilities(c *ui.Context, s *session) {
 	p := a.pal()
-	a.settingsHeading(c, "Capabilities", "Loaded by the SDK for this session and workspace.")
+	a.settingsHeading(c, "Plugins & capabilities", "MCP servers, skills, and plugins available to this workspace.")
 	if a.host == nil {
 		a.settingsGroup(c, "MCP servers", func() {
 			for _, server := range []struct{ name, desc string }{
@@ -772,48 +729,7 @@ func (a *app) settingsCapabilities(c *ui.Context, s *session) {
 			})
 		}
 	})
-	a.settingsGroup(c, "Plugins", func() {
-		if s != nil {
-			userPlugins := filepath.Join(a.host.agentDir, "plugins")
-			projectPlugins := filepath.Join(s.CWD, ".nulo", "plugins")
-			a.settingRow(c, "Plugin folders", "Native .so/.dylib/.dll plugins or plugin.json manifests.", func() {
-				if a.smallButton(c, "User").Clicked() {
-					if err := openFolder(userPlugins); err != nil {
-						a.pendingToast = "Plugins: " + err.Error()
-					}
-				}
-				if a.smallButton(c, "Project").Clicked() {
-					if err := openFolder(projectPlugins); err != nil {
-						a.pendingToast = "Plugins: " + err.Error()
-					}
-				}
-				if a.smallButton(c, "Reload").Clicked() {
-					if err := a.reloadConfig("Plugins reloaded"); err != nil {
-						a.pendingToast = "Plugins: " + err.Error()
-					}
-				}
-			})
-		}
-		if s == nil || len(s.PluginNames) == 0 {
-			a.settingRow(c, "No plugins loaded", "Add a plugin under the user or trusted project plugin folder", func() {
-				ui.Text(c, "—").Font("monospace").FontSize(10).TextColor(p.text4)
-			})
-		}
-		if s != nil {
-			for _, name := range s.PluginNames {
-				pluginName := name
-				a.settingRow(c, pluginName, "native plugin loaded for this session", func() {
-					ui.Text(c, "On").Font("monospace").FontSize(9).TextColor(p.accent2)
-				})
-			}
-			for _, diag := range s.PluginDiags {
-				message := diag
-				a.settingRow(c, "Plugin diagnostic", message, func() {
-					ui.Text(c, "Error").Font("monospace").FontSize(9).TextColor(p.bad)
-				})
-			}
-		}
-	})
+	a.settingsNativePlugins(c, s)
 	if s != nil && !a.host.sessionTrusted(s) {
 		a.settingsGroup(c, "Project resources", func() {
 			a.settingRow(c, "Project is not trusted", "Project-level MCP, skills, and plugins stay disabled", func() {
@@ -827,14 +743,14 @@ func (a *app) settingsCapabilities(c *ui.Context, s *session) {
 
 func (a *app) settingsAppearance(c *ui.Context) {
 	p := a.pal()
-	a.settingsHeading(c, "Appearance", "Moss is the default. Paper keeps the same hierarchy in daylight.")
+	a.settingsHeading(c, "Appearance", "Neutral is the default. Moss keeps the same hierarchy in a dark theme.")
 	ui.Row(c).FillWidth().Gap(10).Margin(0, 0, 18, 0).Children(func() {
 		for i, theme := range []struct {
 			name, subtitle string
 			paper          bool
 		}{
 			{"Moss", "Ink and green · dark", false},
-			{"Paper", "Warm white · light", true},
+			{"Neutral", "Neutral gray · light", true},
 		} {
 			th := theme
 			_ = i
@@ -899,17 +815,17 @@ func (a *app) settingsShortcuts(c *ui.Context) {
 	p := a.pal()
 	a.settingsHeading(c, "Shortcuts", "The keyboard path exists for every primary action.")
 	rows := [][2]string{
-		{"⌘ K", "Command palette"},
-		{"⌘ N", "New session"},
-		{"⌘ B", "Toggle sidebar"},
-		{"⌘ J", "Toggle review dock"},
-		{"⌘ ,", "Settings"},
-		{"⌘ O", "Open project folder"},
-		{"⌘ F", "Search sessions"},
-		{"⇧⌘ D", "Open changes"},
-		{"⇧⌘ P", "Open plan"},
+		{"⌘K", "Command palette"},
+		{"⌘N", "New session"},
+		{"⌘B", "Toggle sidebar"},
+		{"⌘J", "Toggle review dock"},
+		{"⌘,", "Settings"},
+		{"⌘O", "Open project folder"},
+		{"⌘F", "Search sessions"},
+		{"⇧⌘D", "Open changes"},
+		{"⇧⌘P", "Open plan"},
 		{"Enter", "Send message"},
-		{"⇧ Enter", "New line"},
+		{"⇧Enter", "New line"},
 		{"/", "Slash commands"},
 		{"@", "Mention a file"},
 		{"Esc", "Close overlay or menu"},
@@ -1040,13 +956,13 @@ func (a *app) configDialog(c *ui.Context) {
 			ui.Text(c, a.configHelp).FontSize(12).LineHeight(1.5).TextColor(p.text4)
 			editor := ui.TextAreaBase(c, &a.configText).FillWidth().Height(360).Padding(10).Radius(7).
 				Border(1, p.lineStrong).Background(p.codeBg).Font("monospace").FontSize(11).
-				LineHeight(1.55).TextColor(p.text2).Lines(8, 24).Label("Config JSON")
+				LineHeight(1.55).TextColor(p.text2).Lines(8, 24).Label(chooser(strings.EqualFold(filepath.Ext(a.configPath), ".json"), "Config JSON", "Markdown"))
 			editor.AutoFocus()
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 				if a.button(c, "Cancel").Clicked() {
 					a.configOpen = false
 				}
-				if a.primaryButton(c, "Save and reload", "check").Clicked() {
+				if a.primaryButton(c, chooser(a.configAfter != nil, "Save and reload", "Save"), "check").Clicked() {
 					a.saveConfigEditor()
 				}
 			})

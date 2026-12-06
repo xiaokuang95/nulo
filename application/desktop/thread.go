@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -11,82 +10,76 @@ import (
 
 func (a *app) main(c *ui.Context, s *session) {
 	p := a.pal()
-	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Background(p.bg).Children(func() {
-		a.sessionbar(c, s)
-		a.conversation(c, s)
-		a.composer(c, s)
+	ui.Column(c).Key("main-workspace").Grow(1).MinWidth(0).MinHeight(0).
+		Clip().Radius(14, 0, 0, 14).Border(1, p.line).Background(p.surface).Children(func() {
+		if s.Welcome {
+			a.welcomeWorkspace(c, s)
+		} else {
+			a.sessionbar(c, s)
+			a.conversation(c, s)
+			a.composer(c, s)
+		}
 	})
 }
 
 func (a *app) sessionbar(c *ui.Context, s *session) {
 	p := a.pal()
-	bar := ui.Row(c).Height(48).FillWidth().Padding(0, 14, 0, 18).Gap(10).
-		AlignItems(ui.Center).Background(p.bg).BorderWidth(0, 0, 1, 0).BorderColor(p.line)
+	bar := ui.Row(c).Height(44).FillWidth().Padding(0, 12, 0, 18).Gap(8).
+		AlignItems(ui.Center).Background(p.surface)
+	if !s.Welcome {
+		bar.BorderWidth(0, 0, 1, 0).BorderColor(p.line)
+	}
 	bar.Children(func() {
-		badge := ui.Box(c).Size(29, 29).Radius(8).Border(1, p.lineStrong).
-			Background(p.surface).Center()
-		badge.Children(func() {
-			ui.Text(c, "n").Font("monospace").FontSize(13).FontWeight(600).TextColor(p.accent)
-		})
-
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			crumb := ui.Row(c).Gap(6).AlignItems(ui.Center)
-			crumb.Children(func() {
-				ui.Text(c, a.projectDisplayName(s.Project)).Font("monospace").FontSize(11).TextColor(p.text3)
-				ui.Text(c, "/").Font("monospace").FontSize(11).TextColor(p.text4.Alpha(0.55))
-				ui.Text(c, s.Env).Font("monospace").FontSize(11).TextColor(p.text4)
-				if s.Worktree != "" {
-					ui.Text(c, "·").Font("monospace").FontSize(11).TextColor(p.text4.Alpha(0.55))
-					a.icon(c, "git-branch", 10, p.text4)
-					ui.Text(c, s.Branch).Font("monospace").FontSize(11).TextColor(p.text4).SingleLine()
-				} else {
-					ui.Text(c, "·").Font("monospace").FontSize(11).TextColor(p.text4.Alpha(0.55))
-					ui.Text(c, s.Branch).Font("monospace").FontSize(11).TextColor(p.text4).SingleLine()
-				}
-			})
-			titleRow := ui.Row(c).Gap(9).AlignItems(ui.Center)
-			if s.ForkOf != "" {
-				titleRow.Gap(6)
-			}
-			titleRow.Children(func() {
+		if s.Welcome {
+			ui.Spacer(c)
+			a.iconButton(c, "panel-right", shortcutLabel("Toggle review dock · ⌘J"), a.dockOpen || a.dockDrawer, a.toggleDock)
+			return
+		}
+		ui.Row(c).Grow(1).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+			top := ui.Row(c).Gap(7).AlignItems(ui.Center)
+			top.Children(func() {
 				ui.Text(c, s.Title).FontSize(14).FontWeight(600).TextColor(p.text).SingleLine()
-				if a.mainViewWidth >= 700 {
+				a.sessionMenuButton(c, s)
+				if s.Status == "awaiting" || s.Status == "running" || s.Status == "error" {
 					a.statusPill(c, s.Status)
 				}
-				if s.ForkOf != "" {
-					ui.Text(c, "fork of "+a.sessionTitle(s.ForkOf)).Font("monospace").FontSize(10).TextColor(p.text4).SingleLine()
-				}
 			})
+			if s.ForkOf != "" {
+				link := ui.ButtonBase(c).Height(24).Padding(0, 4).Label("Parent chat").Tooltip(a.sessionTitle(s.ForkOf))
+				link.Children(func() { a.icon(c, "fork", 12, p.text4) })
+				if link.Clicked() {
+					a.selectSession(s.ForkOf)
+				}
+			}
 		})
 
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
 			if s.Changes != nil && len(s.Changes.Files) > 0 {
 				add, del := s.changeStats()
-				b := ui.ButtonBase(c).Height(26).Padding(0, 8).Gap(6).Radius(7).
-					Border(1, p.line).Background(p.surface.Alpha(0.55)).Label("Changes")
+				b := ui.ButtonBase(c).Height(26).Padding(0, 8).Gap(5).Radius(6).
+					Background(ui.Transparent).Label("Changes")
 				if b.Hovered() {
-					b.BorderColor(p.lineStrong).Background(p.surface)
+					b.Background(p.hover)
 				}
 				if b.Clicked() {
 					a.openDock(0)
 				}
 				b.Children(func() {
 					a.icon(c, "diff", 13, p.text4)
-					ui.Textf(c, "%d files", len(s.Changes.Files)).Font("monospace").FontSize(11).TextColor(p.text3)
-					ui.Textf(c, "+%d", add).Font("monospace").FontSize(11).TextColor(p.accent2)
-					ui.Textf(c, "−%d", del).Font("monospace").FontSize(11).TextColor(p.bad)
+					ui.Textf(c, "%d", len(s.Changes.Files)).Font("monospace").FontSize(10).TextColor(p.text3)
+					ui.Textf(c, "+%d", add).Font("monospace").FontSize(10).TextColor(p.accent2)
+					ui.Textf(c, "−%d", del).Font("monospace").FontSize(10).TextColor(p.bad)
 				})
 			}
-			a.sessionMenuButton(c, s)
-			if a.mainViewWidth >= 720 {
-				a.iconButton(c, "corner", "Rewind to checkpoint", false, func() { a.rewindSession(s) })
-				a.iconButton(c, "fork", "Fork session", false, func() { a.forkSession(s) })
+			if a.mainViewWidth >= 600 {
+				plan := a.iconButton(c, "list-checks", "Open plan", a.dockOpen && a.dockTab == 1, func() { a.openDock(1) })
+				plan.Tooltip("Plan")
 			}
 			dockActive := a.dockOpen
 			if a.lastWidth > 0 && a.lastWidth < 1180 {
 				dockActive = a.dockDrawer
 			}
-			a.iconButton(c, "panel-right", "Toggle review dock · ⌘J", dockActive, a.toggleDock)
+			a.iconButton(c, "panel-right", shortcutLabel("Toggle review dock · ⌘J"), dockActive, a.toggleDock)
 		})
 	})
 }
@@ -105,11 +98,30 @@ func (a *app) sessionMenu(c *ui.Context, m *ui.Menu, s *session) {
 	if m.Item("Rename…").Chosen() {
 		a.beginRename(s)
 	}
+	flags := a.sessionFlags[s.ID]
+	if m.Item(chooser(flags.Pinned, "Unpin chat", "Pin chat")).Chosen() {
+		a.pinSession(s, !flags.Pinned)
+	}
+	if m.Item(chooser(flags.Archived, "Restore chat", "Archive chat")).Chosen() {
+		a.archiveSession(s, !flags.Archived)
+	}
 	if m.Item("Fork from here").Chosen() {
 		a.forkSession(s)
 	}
 	if m.Item("Rewind to checkpoint").Chosen() {
 		a.rewindSession(s)
+	}
+	m.Separator()
+	for i, label := range []string{"Changes", "Plan", "Terminal", "Context"} {
+		if m.Item(label).Chosen() {
+			a.openDock(i)
+		}
+	}
+	m.Separator()
+	for _, environment := range []string{"Local", "Worktree"} {
+		if m.Item("Use " + environment).Checked(s.Env == environment).Chosen() {
+			a.switchEnvironment(s, environment)
+		}
 	}
 	if m.Item("Copy session ID").Chosen() {
 		if c != nil {
@@ -138,6 +150,7 @@ func (a *app) forkSession(s *session) {
 			a.pendingToast = "Fork: " + err.Error()
 			return
 		}
+		a.recordNavigation("chat", a.activeID)
 		a.scrollToEnd = true
 		a.pendingToast = "Forked session"
 		return
@@ -153,11 +166,13 @@ func (a *app) forkSession(s *session) {
 	fork.Note = "now · forked"
 	fork.Changes = nil
 	fork.Terminal = nil
+	fork.browserTabs = browserTabState{}
 	fork.Messages = []message{
 		{Role: "notice", Time: "now", Text: "Forked from " + s.Title + ". The parent thread stays intact."},
 	}
+	a.setActiveSession(fork.ID)
 	a.sessions = append([]*session{&fork}, a.sessions...)
-	a.activeID = fork.ID
+	a.recordNavigation("chat", fork.ID)
 	a.scrollToEnd = true
 	a.pendingToast = "Forked session"
 }
@@ -165,21 +180,20 @@ func (a *app) forkSession(s *session) {
 func (a *app) conversation(c *ui.Context, s *session) {
 	scroll := ui.Scroll(c).Grow(1).MinHeight(0).TrackScroll(&a.threadScroll)
 	scroll.Children(func() {
-		pad := float32(20)
-		gap := float32(32)
+		pad := float32(36)
+		gap := float32(49)
 		if a.compactDensity {
 			pad, gap = 12, 20
 		}
-		content := ui.Column(c).WidthPercent(100).MaxWidth(820).AlignSelf(ui.Center).
-			Padding(pad, 30, gap, 30)
+		content := ui.Column(c).Key("conversation-"+s.ID).WidthPercent(100).MaxWidth(784).AlignSelf(ui.Center).
+			Padding(pad, 24, gap, 24)
 		content.Children(func() {
-			a.threadMeta(c, s)
-			if s.Welcome {
-				a.welcome(c, s)
-			} else {
-				for mi := range s.Messages {
-					a.messageView(c, s, mi)
+			for mi := range s.Messages {
+				if a.revealSession == s.ID && a.revealMessage == mi {
+					ui.Box(c).Height(1).ScrollIntoView()
+					a.revealSession = ""
 				}
+				a.messageView(c, s, mi)
 			}
 			end := ui.Box(c).Height(1)
 			if a.scrollToEnd {
@@ -217,18 +231,22 @@ func (a *app) messageView(c *ui.Context, s *session, mi int) {
 			bottom = 16
 		}
 		ui.Row(c).FillWidth().Justify(ui.End).Margin(0, 0, bottom, 0).Children(func() {
-			bubble := ui.Column(c).MaxWidth(620).Padding(11, 14, 12, 14).
-				Radius(12, 12, 3, 12).Border(1, p.line).Background(p.userBubble)
+			bubble := ui.Column(c).MaxWidth(620).Padding(10, 14).
+				Radius(16).Background(p.userBubble)
 			bubble.Children(func() {
-				label := ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(0, 0, 5, 0)
-				label.Children(func() {
-					a.icon(c, "message", 11, p.text4)
-					ui.Text(c, "YOU").Font("monospace").FontSize(10).TextColor(p.text4).LetterSpacing(0.5)
-					if a.showTimestamps && m.Time != "" {
-						ui.Text(c, "· "+m.Time).Font("monospace").FontSize(10).TextColor(p.text4)
+				bubble.ContextMenu(func(menu *ui.Menu) {
+					if menu.Item("Copy message").Chosen() {
+						a.copyMessage(c, m)
 					}
-					ui.Spacer(c)
-					a.messageMenuButton(c, s, m, mi)
+					if menu.Item("Edit & resend").Chosen() {
+						a.beginMessageEdit(s, m, mi)
+					}
+					if menu.Item("Branch from here").Chosen() {
+						a.branchFromMessage(s, m, mi)
+					}
+					if menu.Item("Delete from here").Chosen() {
+						a.deleteMessage(s, m, mi)
+					}
 				})
 				ui.Text(c, m.Text).FontSize(14).LineHeight(1.62).TextColor(p.text2).Selectable()
 				if len(m.Attachments) > 0 {
@@ -267,28 +285,23 @@ func (a *app) messageView(c *ui.Context, s *session, mi int) {
 			gap = 7
 		}
 		ui.Column(c).FillWidth().Gap(gap).Margin(0, 0, 4, 0).Children(func() {
-			a.assistantHead(c, s, m, mi)
 			for bi := range m.Blocks {
 				a.blockView(c, s, mi, bi)
 			}
+			a.assistantActions(c, s, m, mi)
 		})
 	}
 }
 
-func (a *app) assistantHead(c *ui.Context, s *session, m *message, mi int) {
+func (a *app) assistantActions(c *ui.Context, s *session, m *message, mi int) {
 	p := a.pal()
-	ui.Row(c).FillWidth().Height(22).Gap(8).AlignItems(ui.Center).Children(func() {
-		avatar := ui.Box(c).Size(22, 22).Radius(6).Background(p.accent).Center()
-		avatar.Children(func() {
-			ui.Text(c, "n").Font("monospace").FontSize(13).FontWeight(700).TextColor(p.accentInk)
-		})
-		ui.Text(c, "nulo").FontSize(13).FontWeight(600).TextColor(p.text2)
-		ui.Text(c, s.modelName()).Font("monospace").FontSize(11).TextColor(p.text4).SingleLine()
-		ui.Spacer(c)
-		if a.showTimestamps {
-			ui.Text(c, m.Time).Font("monospace").FontSize(11).TextColor(p.text4)
-		}
+	ui.Row(c).FillWidth().Height(26).Gap(3).AlignItems(ui.Center).Margin(0, 0, 20, 0).Children(func() {
+		a.iconButton(c, "copy", "Copy response", false, func() { a.copyMessage(c, m) }).Size(24, 24)
+		a.iconButton(c, "fork", "Branch from response", false, func() { a.branchFromMessage(s, m, mi) }).Size(24, 24)
 		a.messageMenuButton(c, s, m, mi)
+		if a.showTimestamps {
+			ui.Text(c, m.Time).FontSize(10).TextColor(p.text4).Margin(0, 0, 0, 5)
+		}
 	})
 }
 
@@ -692,12 +705,15 @@ func (a *app) approvalCard(c *ui.Context, s *session, b *block) {
 			ui.Text(c, b.CWD+"   ·   "+b.Risk).Font("monospace").FontSize(10).TextColor(p.text4).SingleLine()
 		})
 		if !resolved {
+			if b.CallID != "" {
+				ui.Text(c, "Matching calls use the same tool, arguments and folder in this session.").FontSize(11).TextColor(p.text4).Margin(0, 13, 8, 13)
+			}
 			actions := ui.Row(c).FillWidth().Padding(0, 13, 12, 13).Gap(7).AlignItems(ui.Center)
 			actions.Children(func() {
 				if a.primaryButton(c, "Allow once", "check").Clicked() {
 					a.resolveApproval(s, b, "approved")
 				}
-				if a.button(c, "Always allow").Clicked() {
+				if a.button(c, "Allow matching calls").Clicked() {
 					a.resolveApproval(s, b, "always")
 				}
 				if a.dangerButton(c, "Deny").Clicked() {
@@ -734,72 +750,49 @@ func (a *app) approvalCard(c *ui.Context, s *session, b *block) {
 
 func (a *app) welcome(c *ui.Context, s *session) {
 	p := a.pal()
-	ui.Column(c).FillWidth().MaxWidth(660).PaddingY(34).AlignSelf(ui.Center).Children(func() {
-		mark := ui.Box(c).Size(40, 40).Radius(11).Background(p.accent).Center().Margin(0, 0, 18, 0)
-		mark.Children(func() {
-			ui.Text(c, "n").Font("monospace").FontSize(21).FontWeight(700).TextColor(p.accentInk)
-		})
-		ui.Text(c, strings.ToUpper(a.projectDisplayName(s.Project))+" DESKTOP").
-			Font("monospace").FontSize(11).TextColor(p.accent2).LetterSpacing(0.8)
-		ui.Text(c, "What should we build?").FontSize(28).FontWeight(600).TextColor(p.text).
-			LetterSpacing(-0.8).Margin(0, 0, 7, 0)
-		ui.Text(c, "Describe a task, point at a change, or start from a workspace suggestion. This session keeps its plan, terminal, and review state together.").
-			FontSize(14).LineHeight(1.65).TextColor(p.text3).MaxWidth(520)
-		ui.Row(c).Gap(6).Wrap().Margin(0, 0, 14, 0).Children(func() {
-			for _, chip := range []struct {
-				icon, text string
-				accent     bool
-			}{
-				{"folder", a.projectDisplayName(s.Project) + " / " + s.Branch, false},
-				{"shield", approvalLabel(s.Approval), false},
-				{"sparkles", formatTokens(s.Context.Limit) + " context", true},
-			} {
-				ch := chip
-				box := ui.Row(c).Height(21).Padding(0, 7).Gap(5).Radius(5).
-					Border(1, chooser(ch.accent, p.accent.Alpha(0.16), p.line)).
-					Background(chooser(ch.accent, p.accentSofter, ui.Transparent)).AlignItems(ui.Center)
-				box.Children(func() {
-					color := p.text4
-					if ch.accent {
-						color = p.accent2
+	_, height := c.Size()
+	ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().MinHeight(max(0, height-78)).Children(func() {
+			ui.Box(c).Grow(2).MinHeight(24)
+			ui.Column(c).FillWidth().MaxWidth(784).AlignSelf(ui.Center).Padding(0, 24).Children(func() {
+				ui.Text(c, "What should we work on?").FontSize(28).FontWeight(400).
+					TextColor(p.text).AlignSelf(ui.Center).Margin(0, 0, 40, 0)
+				a.composerBox(c, s)
+				a.composerProject(c, s)
+				a.composerMeta(c, s)
+				ui.Column(c).FillWidth().Margin(14, 0, 0, 0).Children(func() {
+					for _, suggestion := range []struct{ icon, title, prompt string }{
+						{"code", "Debug an issue", "Help me investigate and fix an issue in this project."},
+						{"git-branch", "Plan implementation", "Explore this project and help me plan an implementation before making changes."},
+						{"eye", "Review a PR", "Review the current branch against its base and flag concrete bugs and risks."},
+						{"grid", "Connect your favorite apps to nulo", ""},
+					} {
+						sg := suggestion
+						row := ui.ButtonBase(c).FillWidth().Height(41).Padding(0, 16).Gap(9).
+							Justify(ui.Start).Label(sg.title)
+						if sg.prompt != "" {
+							row.BorderWidth(0, 0, 1, 0).BorderColor(p.line.Alpha(0.55))
+						}
+						if row.Hovered() {
+							row.Background(p.hover).Radius(7)
+						}
+						if row.Clicked() {
+							if sg.prompt == "" {
+								a.openPage("plugins")
+							} else {
+								a.draft = sg.prompt
+								a.focusComposer = true
+								a.scheduleSessionRecovery()
+							}
+						}
+						row.Children(func() {
+							a.icon(c, sg.icon, 13, p.text4)
+							ui.Text(c, sg.title).FontSize(13).TextColor(p.text3).SingleLine()
+						})
 					}
-					a.icon(c, ch.icon, 10, color)
-					ui.Text(c, ch.text).Font("monospace").FontSize(10).TextColor(color)
 				})
-			}
-		})
-		suggestions := []struct {
-			icon, title, desc, prompt string
-		}{
-			{"eye", "Review uncommitted changes", "Walk the working tree and flag risky edits", "Review the uncommitted changes in this workspace and flag anything risky."},
-			{"plug", "Add a provider", "Wire a model provider into settings", "Add a model provider and make it available in the model picker."},
-			{"book", "Explain the session SDK", "Map events, approvals, and persistence", "Explain how the session SDK projects events, approvals, and persistence."},
-			{"test", "Fix failing tests", "Run the suite and close the gap", "Run the test suite and fix the first real failure."},
-		}
-		grid := ui.Grid(c).FillWidth().Columns(2).Gap(7).Margin(0, 0, 24, 0)
-		grid.Children(func() {
-			for _, sg := range suggestions {
-				sugg := sg
-				card := ui.ButtonBase(c).Height(62).Padding(10, 11).Gap(10).Radius(9).
-					Border(1, p.line).Background(p.surface.Alpha(0.48)).Justify(ui.Start).
-					AlignItems(ui.Start).Label(sugg.title)
-				if card.Hovered() {
-					card.BorderColor(p.lineStrong).Background(p.surface)
-				}
-				if card.Clicked() {
-					a.draft = sugg.prompt
-					a.focusComposer = true
-				}
-				card.Children(func() {
-					iconBox := ui.Box(c).Size(24, 24).Radius(6).Border(1, p.line).Background(p.surface2).Center()
-					iconBox.Children(func() { a.icon(c, sugg.icon, 13, p.text3) })
-					ui.Column(c).Grow(1).Gap(2).MinWidth(0).Children(func() {
-						ui.Text(c, sugg.title).FontSize(13).FontWeight(550).TextColor(p.text2).SingleLine()
-						ui.Text(c, sugg.desc).Font("monospace").FontSize(10).TextColor(p.text4).SingleLine()
-					})
-					a.icon(c, "arrow-right", 12, p.text4).AlignSelf(ui.Center)
-				})
-			}
+			})
+			ui.Box(c).Grow(1).MinHeight(24)
 		})
 	})
 }

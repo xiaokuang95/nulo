@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -187,11 +188,15 @@ func (a *app) chip(c *ui.Context, icon, label string, open bool) ui.Element {
 	} else if b.Hovered() {
 		b.Background(t.surface2).BorderColor(t.line)
 	}
+	display := label
+	if label == "Auto edits" {
+		display = "Ask for approval"
+	}
 	b.Children(func() {
 		if icon != "" {
 			a.icon(c, icon, 13, t.text4)
 		}
-		ui.Text(c, label).FontSize(12).TextColor(t.text3).SingleLine()
+		ui.Text(c, display).FontSize(12).TextColor(t.text3).SingleLine()
 		a.icon(c, "chevron-down", 11, t.text4)
 	})
 	return b
@@ -214,11 +219,18 @@ func (a *app) checkbox(c *ui.Context, checked bool, label string) ui.Element {
 	return b
 }
 
+func shortcutLabel(s string) string {
+	if runtime.GOOS == "darwin" {
+		return s
+	}
+	return strings.NewReplacer("⇧⌘", "Ctrl+Shift+", "⌘", "Ctrl+", "⇧", "Shift+").Replace(s)
+}
+
 func (a *app) shortcutKey(c *ui.Context, s string) {
 	if s == "" {
 		return
 	}
-	ui.Text(c, s).Font("monospace").FontSize(11).TextColor(a.pal().text4).
+	ui.Text(c, shortcutLabel(s)).Font("monospace").FontSize(11).TextColor(a.pal().text4).
 		Padding(2, 5).Radius(4).Border(1, a.pal().lineStrong).Background(a.pal().surface2).SingleLine()
 }
 

@@ -74,6 +74,65 @@ func (s *Session) PluginNames() []string {
 	return out
 }
 
+// PluginHookInfo describes one kind of registered SDK or native-plugin hook.
+type PluginHookInfo struct {
+	Source        string `json:"source"`
+	Event         string `json:"event"`
+	Registrations int    `json:"registrations"`
+}
+
+// PluginHookInventory returns registered SDK lifecycle callbacks and native
+// plugin event subscriptions. SDK Registry hooks do not retain their owning
+// plugin name, so they are reported under "SDK registry".
+func (s *Session) PluginHookInventory() []PluginHookInfo {
+	if s == nil || s.services == nil {
+		return nil
+	}
+	type key struct{ source, event string }
+	counts := map[key]int{}
+	add := func(source, event string) { counts[key{source, event}]++ }
+
+	if s.services.plugins != nil {
+		for _, instance := range s.services.plugins.Instances() {
+			source := instance.Registration.Name
+			if source == "" {
+				source = filepath.Base(instance.Path)
+			}
+			for _, event := range instance.Events() {
+				add(source, event)
+			}
+		}
+	}
+	if s.services.Registry != nil {
+		for _, hooks := range s.services.Registry.Hooks() {
+			for event, registered := range map[string]bool{
+				"session_start": hooks.SessionStart != nil,
+				"session_end":   hooks.SessionEnd != nil,
+				"before_send":   hooks.BeforeSend != nil,
+				"before_tool":   hooks.BeforeTool != nil,
+				"after_tool":    hooks.AfterTool != nil,
+				"message_end":   hooks.MessageEnd != nil,
+			} {
+				if registered {
+					add("SDK registry", event)
+				}
+			}
+		}
+	}
+
+	out := make([]PluginHookInfo, 0, len(counts))
+	for item, registrations := range counts {
+		out = append(out, PluginHookInfo{Source: item.source, Event: item.event, Registrations: registrations})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Event == out[j].Event {
+			return out[i].Source < out[j].Source
+		}
+		return out[i].Event < out[j].Event
+	})
+	return out
+}
+
 // MCPServerNames returns the MCP servers connected to this session.
 func (s *Session) MCPServerNames() []string {
 	if s == nil {

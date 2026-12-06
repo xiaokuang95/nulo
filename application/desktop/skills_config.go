@@ -28,6 +28,7 @@ func (a *app) refreshSkillInfo(s *session) {
 func (a *app) refreshCapabilities(s *session) {
 	a.refreshMCPInfo(s)
 	a.refreshSkillInfo(s)
+	a.refreshNativePlugins(s)
 }
 
 func (a *app) toggleSkill(s *session, name string, enabled bool) {

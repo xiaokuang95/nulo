@@ -10,6 +10,12 @@ import (
 )
 
 func (a *app) dock(c *ui.Context, s *session, width float32) {
+	if a.dockTab == 2 && s.browserTabs.TerminalOpen && (s.Welcome || a.browserExpanded) {
+		// Restored dock state must not mount a second view of the workspace shell.
+		a.browserHidden = false
+		a.openBrowserTerminal(s)
+		return
+	}
 	p := a.pal()
 	if width < dockWidthMin {
 		width = 420
@@ -28,8 +34,12 @@ func (a *app) dock(c *ui.Context, s *session, width float32) {
 			a.dockSized = true
 		} else if a.dockDragStart != 0 {
 			a.dockDragStart = 0
+			a.savePanelPreferences()
 		}
 		a.dockHeader(c, s, width)
+		if !a.dockOpen && !a.dockDrawer {
+			return
+		}
 		if a.dockTab == 2 && a.host != nil && s.Real {
 			body := ui.Column(c).Grow(1).MinHeight(0).Padding(12)
 			body.Children(func() { a.dockTerminal(c, s) })
@@ -96,9 +106,10 @@ func (a *app) dockHeader(c *ui.Context, s *session, width float32) {
 				b.Background(p.hover)
 			}
 			if b.Clicked() {
-				a.dockTab = i
-				if i == 2 && a.active() != nil {
-					a.focusTerminalID = a.active().ID
+				if i == 2 {
+					a.openDock(i)
+				} else {
+					a.dockTab = i
 				}
 			}
 			b.Children(func() {
@@ -157,6 +168,7 @@ func (a *app) dockSectionHead(c *ui.Context, title, note string) {
 func (a *app) dockChanges(c *ui.Context, s *session) {
 	p := a.pal()
 	ui.Column(c).FillWidth().Gap(14).Children(func() {
+		a.gitDeliveryControls(c, s)
 		if s.Changes == nil {
 			empty := ui.Column(c).FillWidth().Padding(18).Gap(7).Radius(8).Border(1, p.line).
 				Background(p.surface.Alpha(0.55)).AlignItems(ui.Center)
@@ -243,6 +255,7 @@ func (a *app) dockChanges(c *ui.Context, s *session) {
 				row.Children(func() {
 					if a.checkbox(c, f.Reviewed, "Mark "+f.Path+" reviewed").Clicked() {
 						f.Reviewed = !f.Reviewed
+						a.scheduleSessionRecovery()
 						if f.Reviewed {
 							a.pendingToast = "Marked " + f.Path + " reviewed"
 						}
@@ -275,6 +288,7 @@ func (a *app) dockChanges(c *ui.Context, s *session) {
 						s.Changes.Files[i].Reviewed = true
 					}
 					a.pendingToast = "All files reviewed"
+					a.scheduleSessionRecovery()
 				}
 			}
 			ui.Spacer(c)
@@ -336,12 +350,28 @@ func (a *app) diffCard(c *ui.Context, s *session, f *changeFile, idx, total int)
 				a.pendingToast = "Copied patch"
 			})
 		})
+		visible := f.Diff
+		if !f.Expanded && len(visible) > 400 {
+			visible = visible[:400]
+		}
+		hasMore := len(visible) < len(f.Diff)
+		if f.DiffError != "" {
+			ui.Text(c, "Could not load this diff: "+f.DiffError).FontSize(11).TextColor(p.bad).Padding(10)
+		}
+		if hasMore {
+			ui.Row(c).FillWidth().Padding(8).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Textf(c, "Showing %d of %d diff lines", len(visible), len(f.Diff)).FontSize(11).TextColor(p.warn).Grow(1)
+				if a.smallButton(c, "Show full diff").Clicked() {
+					f.Expanded = true
+				}
+			})
+		}
 		diff := ui.Column(c).FillWidth().Background(p.codeBg)
 		diff.Children(func() {
 			oldLine, newLine := 0, 0
 			hunk := -1
 			rowIndex := -1
-			for _, line := range f.Diff {
+			for _, line := range visible {
 				if strings.HasPrefix(line, "@@") {
 					hunk++
 					fmt.Sscanf(line, "@@ -%d", &oldLine)
@@ -353,7 +383,7 @@ func (a *app) diffCard(c *ui.Context, s *session, f *changeFile, idx, total int)
 					hunkIndex := hunk
 					row.Children(func() {
 						ui.Text(c, line).Font("monospace").FontSize(9).TextColor(p.text4).Grow(1).SingleLine()
-						if f.Status == "M" {
+						if f.Status == "M" && !hasMore {
 							if a.smallButton(c, "Revert hunk").Clicked() {
 								file := *f
 								index := hunkIndex
@@ -393,7 +423,9 @@ func (a *app) diffCard(c *ui.Context, s *session, f *changeFile, idx, total int)
 				Border(1, p.line).Background(p.surface2).FontSize(11).TextColor(p.text3).
 				Placeholder("Review note…").Label("Review note for " + f.Path)
 			note.SingleLine()
-
+			if note.Changed() {
+				a.scheduleSessionRecovery()
+			}
 		})
 	})
 }

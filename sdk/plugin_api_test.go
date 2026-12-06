@@ -90,6 +90,13 @@ func TestPluginRegistryCapabilities(t *testing.T) {
 	if !started {
 		t.Fatal("SessionStart hook did not run")
 	}
+	wantHooks := []PluginHookInfo{
+		{Source: "SDK registry", Event: "before_send", Registrations: 1},
+		{Source: "SDK registry", Event: "session_start", Registrations: 1},
+	}
+	if got := sess.PluginHookInventory(); !reflect.DeepEqual(got, wantHooks) {
+		t.Fatalf("hook inventory = %#v, want %#v", got, wantHooks)
+	}
 	if got := toolNames(sess); !containsTool(got, "echo") || !containsTool(got, "dynamic") {
 		t.Fatalf("tools = %v, want echo and dynamic", got)
 	}
